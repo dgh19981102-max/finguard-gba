@@ -1,0 +1,465 @@
+import React, { useState } from 'react';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  CartesianGrid,
+} from 'recharts';
+import {
+  ShieldAlert,
+  ShieldCheck,
+  GitBranch,
+  Plus,
+  Play,
+  ArrowRight,
+  Sliders,
+  Sparkles,
+  Lock,
+} from 'lucide-react';
+import type {
+  ArbitrationResult,
+  AuditReport,
+  ChangeRequestInput,
+  LedgerIntegrityResult,
+  Locale,
+  PolicyProfileId,
+} from '../types.ts';
+import { POLICY_PROFILES } from '../engine/complianceEngine.ts';
+import { t, verdictBadgeStyle } from '../i18n.ts';
+
+interface ExecutiveHubProps {
+  locale: Locale;
+  cases: ChangeRequestInput[];
+  reportsByKey: Record<string, AuditReport>;
+  arbitrationsByKey: Record<string, ArbitrationResult>;
+  policyProfile: PolicyProfileId;
+  onChangeProfile: (p: PolicyProfileId) => void;
+  ledgerIntegrity: LedgerIntegrityResult;
+  onSelectCase: (key: string) => void;
+  onRunAllDual: () => void;
+  isBatchRunning: boolean;
+  onAddCase: (c: ChangeRequestInput) => void;
+}
+
+const DOMAIN_LABELS = ['AML-01', 'REG-02', 'SOD-03', 'SEC-04', 'BCP-05', 'MRM-06', 'XBD-07', 'SFC-08'];
+const PIE_COLORS = ['#10B981', '#F59E0B', '#EF4444', '#7C3AED'];
+
+export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
+  locale,
+  cases,
+  reportsByKey,
+  arbitrationsByKey,
+  policyProfile,
+  onChangeProfile,
+  ledgerIntegrity,
+  onSelectCase,
+  onRunAllDual,
+  isBatchRunning,
+  onAddCase,
+}) => {
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newSystem, setNewSystem] = useState('HK Core Banking / Wealth API');
+  const [newDesc, setNewDesc] = useState('');
+  const [newPriority, setNewPriority] = useState('High');
+
+  const effectiveStatus = (key: string) => {
+    const arb = arbitrationsByKey[key];
+    if (arb) return arb.finalVerdict;
+    return reportsByKey[key]?.complianceStatus || 'CONDITIONAL';
+  };
+
+  const effectiveScore = (key: string) => {
+    const arb = arbitrationsByKey[key];
+    if (arb) return arb.fusedScore;
+    return reportsByKey[key]?.riskScore ?? 0;
+  };
+
+  const blockedCount = cases.filter((c) => {
+    const st = effectiveStatus(c.key);
+    return st === 'BLOCKED' || st === 'ESCALATED_HUMAN_REVIEW';
+  }).length;
+
+  const escalatedCount = cases.filter(
+    (c) => effectiveStatus(c.key) === 'ESCALATED_HUMAN_REVIEW'
+  ).length;
+
+  // Domain heatmap data across portfolio
+  const domainChartData = DOMAIN_LABELS.map((code) => {
+    let failCount = 0;
+    let warnCount = 0;
+    let passCount = 0;
+    cases.forEach((c) => {
+      const chk = reportsByKey[c.key]?.checks.find((x) => x.controlId === code);
+      if (chk?.status === 'FAIL') failCount += 1;
+      else if (chk?.status === 'WARN') warnCount += 1;
+      else passCount += 1;
+    });
+    return { domain: code, FAIL: failCount, WARN: warnCount, PASS: passCount };
+  });
+
+  const verdictBuckets = [
+    { name: 'PASS', value: cases.filter((c) => effectiveStatus(c.key) === 'PASS').length },
+    { name: 'CONDITIONAL', value: cases.filter((c) => effectiveStatus(c.key) === 'CONDITIONAL').length },
+    { name: 'BLOCKED', value: cases.filter((c) => effectiveStatus(c.key) === 'BLOCKED').length },
+    { name: 'ESCALATED', value: cases.filter((c) => effectiveStatus(c.key) === 'ESCALATED_HUMAN_REVIEW').length },
+  ].filter((d) => d.value > 0);
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim() || !newDesc.trim()) return;
+    const nextNum = String(cases.length + 1).padStart(3, '0');
+    const created: ChangeRequestInput = {
+      id: `custom-${Date.now()}`,
+      key: `HKB-2026-${nextNum}`,
+      category: 'Custom Submission',
+      systemName: newSystem.trim() || 'HK Financial System',
+      jurisdiction: 'HKMA / SFC / GBA',
+      issueType: 'Change Request',
+      priority: newPriority,
+      status: 'Pending Audit',
+      reporterName: 'Engineering Team',
+      reporterId: 'u-eng',
+      assigneeName: 'Release Manager',
+      assigneeId: 'u-rel',
+      labels: ['custom-audit'],
+      summary: newTitle.trim(),
+      summaryEn: newTitle.trim(),
+      description: newDesc.trim(),
+      descriptionEn: newDesc.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    onAddCase(created);
+    setShowNewModal(false);
+    setNewTitle('');
+    setNewDesc('');
+    onSelectCase(created.key);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Top Action & Strictness Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+            <Sliders className="w-4 h-4 text-navy-800" />
+            <span>{t(locale, 'profileLabel')}:</span>
+          </div>
+          <div className="inline-flex rounded-xl bg-slate-100 p-1">
+            {(Object.keys(POLICY_PROFILES) as PolicyProfileId[]).map((pid) => {
+              const p = POLICY_PROFILES[pid];
+              const active = policyProfile === pid;
+              const label =
+                locale === 'zh-HK' ? p.labelZhHk : locale === 'zh-CN' ? p.labelZhCn : p.label;
+              return (
+                <button
+                  key={pid}
+                  onClick={() => onChangeProfile(pid)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                    active
+                      ? 'bg-navy-900 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={onRunAllDual}
+            disabled={isBatchRunning}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-sm font-semibold shadow-sm transition disabled:opacity-60"
+          >
+            <Play className="w-4 h-4 text-gold-500" />
+            {isBatchRunning ? t(locale, 'auditingBtn') : t(locale, 'runAllDualBtn')}
+          </button>
+          <button
+            onClick={() => setShowNewModal(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-navy-800 text-navy-900 hover:bg-slate-50 text-sm font-semibold transition"
+          >
+            <Plus className="w-4 h-4" />
+            {t(locale, 'newChangeBtn').replace('+ ', '')}
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Row */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 uppercase tracking-wider">
+            <span>{t(locale, 'kpiTotal')}</span>
+            <Sparkles className="w-4 h-4 text-blue-600" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-3xl font-bold text-slate-900">{cases.length}</span>
+            <span className="text-xs text-slate-500">HKMA · SFC · GBA SCC</span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 uppercase tracking-wider">
+            <span>{t(locale, 'kpiBlocked')}</span>
+            <ShieldAlert className="w-4 h-4 text-rose-600" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-3xl font-bold text-rose-600">{blockedCount}</span>
+            <span className="text-xs text-rose-600 font-medium">Release Gate Locked</span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 uppercase tracking-wider">
+            <span>{t(locale, 'kpiRound2')}</span>
+            <GitBranch className="w-4 h-4 text-purple-600" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-3xl font-bold text-purple-700">{escalatedCount}</span>
+            <span className="text-xs text-purple-600 font-medium">45% vs 55% Divergence</span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 uppercase tracking-wider">
+            <span>{t(locale, 'kpiLedger')}</span>
+            <Lock className={`w-4 h-4 ${ledgerIntegrity.verified ? 'text-emerald-600' : 'text-rose-600'}`} />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span
+              className={`text-lg font-bold ${
+                ledgerIntegrity.verified ? 'text-emerald-700' : 'text-rose-700'
+              }`}
+            >
+              {ledgerIntegrity.verified ? t(locale, 'ledgerVerified') : t(locale, 'ledgerBroken')}
+            </span>
+          </div>
+          <div className="mt-1 text-xs font-mono text-slate-500 truncate">
+            HEAD #{ledgerIntegrity.totalRecords}: {ledgerIntegrity.latestHash}
+          </div>
+        </div>
+      </div>
+
+      {/* Analytics Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <h3 className="text-sm font-bold text-slate-800 mb-4">{t(locale, 'chartDomainTitle')}</h3>
+          <div className="h-60">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={domainChartData} margin={{ top: 5, right: 16, left: -12, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <XAxis dataKey="domain" tick={{ fontSize: 11, fill: '#475569' }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
+                <Tooltip />
+                <Bar dataKey="FAIL" stackId="a" fill="#EF4444" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="WARN" stackId="a" fill="#F59E0B" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="PASS" stackId="a" fill="#10B981" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex flex-col">
+          <h3 className="text-sm font-bold text-slate-800 mb-2">{t(locale, 'chartVerdictTitle')}</h3>
+          <div className="h-48 flex-1">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={verdictBuckets}
+                  dataKey="value"
+                  nameKey="name"
+                  innerRadius={48}
+                  outerRadius={76}
+                  paddingAngle={4}
+                >
+                  {verdictBuckets.map((entry, idx) => (
+                    <Cell
+                      key={entry.name}
+                      fill={
+                        entry.name === 'PASS'
+                          ? PIE_COLORS[0]
+                          : entry.name === 'CONDITIONAL'
+                          ? PIE_COLORS[1]
+                          : entry.name === 'BLOCKED'
+                          ? PIE_COLORS[2]
+                          : PIE_COLORS[3]
+                      }
+                    />
+                  ))}
+                </Pie>
+                <Tooltip />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs mt-2">
+            {verdictBuckets.map((b) => (
+              <div key={b.name} className="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg">
+                <span className="font-semibold text-slate-700">{b.name}</span>
+                <span className="font-mono font-bold text-slate-900">{b.value}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Queue Table */}
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-navy-800" />
+            {t(locale, 'caseQueueTitle')}
+          </h3>
+          <span className="text-xs text-slate-500">Click any financial change to launch Dual-Engine Cockpit</span>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {cases.map((c) => {
+            const report = reportsByKey[c.key];
+            const arb = arbitrationsByKey[c.key];
+            const verdict = effectiveStatus(c.key);
+            const score = effectiveScore(c.key);
+            const titleText = locale === 'en' ? c.summaryEn || c.summary : c.summary;
+            return (
+              <div
+                key={c.key}
+                onClick={() => onSelectCase(c.key)}
+                className="px-5 py-4 hover:bg-slate-50/90 transition cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4"
+              >
+                <div className="space-y-1 max-w-3xl">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-navy-900 text-white">
+                      {c.key}
+                    </span>
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {c.jurisdiction || 'HKMA'}
+                    </span>
+                    {c.category && (
+                      <span className="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-medium">
+                        {c.category}
+                      </span>
+                    )}
+                    {report?.promptInjectionDetected && (
+                      <span className="text-xs px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">
+                        ANTI-INJECTION SHIELD TRIGGERED
+                      </span>
+                    )}
+                    {arb?.round2 && (
+                      <span className="text-xs px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">
+                        ROUND-2 CROSS-EXAM
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-sm font-bold text-slate-900">{titleText}</div>
+                  <div className="text-xs text-slate-500">
+                    {c.systemName} · Requester: {c.reporterName} → Implementer: {c.assigneeName}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-4 shrink-0">
+                  <div className="text-right">
+                    <div className="text-xs text-slate-500">
+                      {arb ? 'Fused Neuro-Symbolic' : 'Symbolic Score (45%)'}
+                    </div>
+                    <div className="text-lg font-mono font-bold text-slate-900">
+                      {score}
+                      <span className="text-xs font-normal text-slate-400">/100</span>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-bold border ${verdictBadgeStyle(
+                      verdict
+                    )}`}
+                  >
+                    {verdict}
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-slate-400" />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* New Change Request Modal */}
+      {showNewModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full p-6 space-y-4">
+            <h3 className="text-lg font-bold text-slate-900">{t(locale, 'newChangeBtn')}</h3>
+            <form onSubmit={handleCreateSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Change Summary / 變更摘要
+                </label>
+                <input
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="e.g. Deploy GBA Wealth Connect GenAI assistant with HKMA suitability gate"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800"
+                  required
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Target System</label>
+                  <input
+                    value={newSystem}
+                    onChange={(e) => setNewSystem(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Priority</label>
+                  <select
+                    value={newPriority}
+                    onChange={(e) => setNewPriority(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="Critical">Critical</option>
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Technical Change & Compliance Details (可含測試用香港身份證/電匯/模型說明)
+                </label>
+                <textarea
+                  rows={5}
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  placeholder="Describe payment limits, cross-border data sync, AI models, rollback runbook, and sign-off..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800"
+                  required
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNewModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-sm text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-navy-900 text-white text-sm font-semibold hover:bg-navy-800"
+                >
+                  Create & Audit Now
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

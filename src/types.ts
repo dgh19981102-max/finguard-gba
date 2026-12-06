@@ -1,0 +1,269 @@
+export type Locale = 'zh-HK' | 'zh-CN' | 'en';
+
+export type PolicyProfileId = 'strict' | 'standard' | 'advisory';
+
+export type ComplianceStatus = 'PASS' | 'CONDITIONAL' | 'BLOCKED';
+
+export type FinalVerdict = ComplianceStatus | 'ESCALATED_HUMAN_REVIEW';
+
+export type ControlStatus = 'PASS' | 'WARN' | 'FAIL';
+
+export type Severity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+export interface PolicyProfile {
+  id: PolicyProfileId;
+  label: string;
+  labelZhHk: string;
+  labelZhCn: string;
+  blockedScoreThreshold: number;
+  conditionalScoreThreshold: number;
+  description: string;
+}
+
+export interface RegulatoryBaseline {
+  id: string;
+  title: string;
+  framework: string;
+  summary: string;
+  sourceType: 'built-in-regulatory-baseline' | 'compiled-sop';
+}
+
+export interface ChangeRequestInput {
+  id?: string;
+  key: string;
+  summary: string;
+  summaryEn?: string;
+  description: string;
+  descriptionEn?: string;
+  category?: string;
+  issueType?: string;
+  priority?: string;
+  status?: string;
+  systemName?: string;
+  jurisdiction?: string;
+  reporterName: string;
+  reporterId: string;
+  assigneeName: string;
+  assigneeId: string;
+  labels?: string[];
+  components?: string[];
+  commentTexts?: string[];
+  createdAt?: string;
+}
+
+export interface CustomRule {
+  id: string;
+  code: string;
+  name: string;
+  framework: string;
+  triggerKeywords: string;
+  requiredEvidenceKeywords: string;
+  penalty: number;
+  clauseSummary?: string;
+  createdAt?: string;
+}
+
+export interface ControlCheck {
+  controlId: string;
+  domain: string;
+  framework: string;
+  status: ControlStatus;
+  severity: Severity;
+  evidence: string;
+  remediation: string;
+}
+
+export interface RegulatorySopDoc {
+  id: string;
+  code: string;
+  title: string;
+  titleEn: string;
+  authority: string;
+  spaceKey: string;
+  effectiveDate: string;
+  excerpt: string;
+  fullText: string;
+}
+
+export interface PiiRedactionItem {
+  type: 'HKID' | 'CN_ID' | 'CARD_ACCOUNT' | 'IBAN' | 'PHONE' | 'EMAIL';
+  label: string;
+  token: string;
+  originalMasked: string;
+  count: number;
+}
+
+export interface PiiSanitizationResult {
+  originalText: string;
+  sanitizedText: string;
+  redactions: PiiRedactionItem[];
+  totalRedacted: number;
+  blockedRawLeakRisk: boolean;
+}
+
+export interface AuditReport {
+  issueKey: string;
+  summary: string;
+  issueType: string;
+  priority: string;
+  issueStatus: string;
+  assignee: string;
+  reporter: string;
+  policyProfile: PolicyProfileId;
+  policyLabel: string;
+  auditedAt: string;
+  riskScore: number;
+  riskTier: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  complianceStatus: ComplianceStatus;
+  promptInjectionDetected: boolean;
+  promptInjectionSignals: string[];
+  remediationNeededCount: number;
+  pathToPassHint: string;
+  counts: {
+    pass: number;
+    warn: number;
+    fail: number;
+  };
+  checks: ControlCheck[];
+  missingArtifacts: string[];
+  citedPolicies: Array<{
+    id: string;
+    title: string;
+    framework: string;
+    excerpt: string;
+    sourceType: string;
+  }>;
+  executiveSummary: string;
+}
+
+export interface LlmRound1Result {
+  ok: boolean;
+  provider: string;
+  modelUsed: string;
+  mode: 'scnet-live' | 'custom-live' | 'offline-sandbox';
+  latencyMs: number;
+  semanticScore: number;
+  verdict: ComplianceStatus;
+  hiddenRisks: string[];
+  sopContradictions: string[];
+  draftRemediationNote: string;
+  reasoning: string;
+  error?: string;
+}
+
+export interface LlmRound2Result {
+  ok: boolean;
+  modelUsed: string;
+  latencyMs: number;
+  revisedScore: number;
+  verdict: ComplianceStatus;
+  agreesWithRuleEngine: boolean;
+  requireHumanIntervention: boolean;
+  crossExamSummary: string;
+  error?: string;
+}
+
+export interface ConflictInfo {
+  hasConflict: boolean;
+  extremeThresholdHit: boolean;
+  antiInjectionVeto: boolean;
+  scoreGap: number;
+  reasons: string[];
+}
+
+export interface AgentTraceStep {
+  agentId: 'PII_FIREWALL' | 'SYMBOLIC_ENGINE' | 'NEURAL_AUDITOR' | 'ARBITRATION_JUDGE';
+  agentName: string;
+  role: string;
+  status: 'COMPLETED' | 'ALERT' | 'SKIPPED';
+  latencyMs: number;
+  outputSummary: string;
+}
+
+export interface ArbitrationResult {
+  mode: 'dual-engine-neuro-symbolic' | 'deterministic-only';
+  ruleWeight: number;
+  llmWeight: number;
+  ruleScore: number;
+  ruleVerdict: ComplianceStatus;
+  llmScore: number | null;
+  llmVerdict: ComplianceStatus | null;
+  round1LlmScore?: number;
+  round1LlmVerdict?: ComplianceStatus;
+  fusedScore: number;
+  finalVerdict: FinalVerdict;
+  arbitrationStatus: 'CONSENSUS' | 'RESOLVED_ROUND_2' | 'ESCALATED_HUMAN_REVIEW' | 'DETERMINISTIC_FALLBACK';
+  requiresHumanIntervention: boolean;
+  conflictInfo: ConflictInfo;
+  piiGuard: PiiSanitizationResult;
+  round1: LlmRound1Result | null;
+  round2: LlmRound2Result | null;
+  agentTrace: AgentTraceStep[];
+  summary: string;
+  auditedAt: string;
+}
+
+export interface LedgerEntry {
+  id: string;
+  prevHash: string;
+  issueKey: string;
+  decision: 'APPROVED' | 'REJECTED' | 'ESCALATED' | 'SYSTEM_GATE';
+  riskScore: number | null;
+  complianceStatus: string;
+  actor: string;
+  rationale: string;
+  recordedAt: string;
+  source: string;
+  entryHash: string;
+}
+
+export interface LedgerIntegrityResult {
+  verified: boolean;
+  totalRecords: number;
+  brokenIndex: number | null;
+  latestHash: string;
+}
+
+export interface DriftItem {
+  issueKey: string;
+  summary: string;
+  beforeScore: number;
+  beforeStatus: ComplianceStatus;
+  afterScore: number;
+  afterStatus: ComplianceStatus;
+  scoreDelta: number;
+  newlyFailedControls: string[];
+  regressed: boolean;
+}
+
+export interface DriftSimulationResult {
+  totalScanned: number;
+  impactedCount: number;
+  regressedCount: number;
+  items: DriftItem[];
+}
+
+export interface MaasConfig {
+  mode: 'offline-sandbox' | 'scnet-live' | 'custom-live';
+  endpoint: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface CompiledSopResponse {
+  ok: boolean;
+  provider: string;
+  modelUsed: string;
+  pageTitle: string;
+  policySummary: string;
+  rules: Array<{
+    code: string;
+    name: string;
+    framework: string;
+    triggerKeywords: string;
+    requiredEvidenceKeywords: string;
+    penalty: number;
+    clauseSummary: string;
+  }>;
+  error?: string;
+}
