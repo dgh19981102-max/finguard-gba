@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, Gauge, Network, ShieldAlert, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ChevronDown, ChevronUp, Gauge, Network, Play, ShieldAlert, Sparkles } from 'lucide-react';
 import type { A2AMessage, UncertaintyCalibration } from '../types.ts';
 
 interface A2ADebateTopologyProps {
   messages: A2AMessage[];
   calibration: UncertaintyCalibration;
+  triggerSeq?: string;
 }
 
 const NODE_LAYOUT = [
@@ -15,25 +16,42 @@ const NODE_LAYOUT = [
   { id: 'GOVERNANCE_ARBITER', x: 896, y: 24, short: 'Agent 4\n保形仲裁 / Merkle' },
 ] as const;
 
-export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({ messages, calibration }) => {
+export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({
+  messages,
+  calibration,
+  triggerSeq,
+}) => {
   const [expanded, setExpanded] = useState(true);
+  const [activeHop, setActiveHop] = useState<number>(5);
+  const [replayNonce, setReplayNonce] = useState(0);
+
+  // Smooth step-by-step A2A hop pulse animation whenever triggerSeq changes or user clicks Replay
+  useEffect(() => {
+    setActiveHop(1);
+    let step = 1;
+    const timer = setInterval(() => {
+      step += 1;
+      setActiveHop(step);
+      if (step >= 5) clearInterval(timer);
+    }, 260);
+    return () => clearInterval(timer);
+  }, [triggerSeq, replayNonce]);
 
   const stanceColors = (stance: A2AMessage['stance']) => {
     switch (stance) {
       case 'CHALLENGE':
-        return { border: '#7C3AED', bg: '#FAF5FF', badge: 'bg-purple-100 text-purple-800 border-purple-300' };
+        return { border: '#7C3AED', badge: 'bg-purple-100 text-purple-800 border-purple-300' };
       case 'ALERT':
-        return { border: '#E11D48', bg: '#FFF1F2', badge: 'bg-rose-100 text-rose-800 border-rose-300' };
+        return { border: '#E11D48', badge: 'bg-rose-100 text-rose-800 border-rose-300' };
       case 'SEALED':
-        return { border: '#059669', bg: '#ECFDF5', badge: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
+        return { border: '#059669', badge: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
       default:
-        return { border: '#2563EB', bg: '#EFF6FF', badge: 'bg-blue-100 text-blue-800 border-blue-200' };
+        return { border: '#2563EB', badge: 'bg-blue-100 text-blue-800 border-blue-200' };
     }
   };
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
-      {/* Header + Conformal Uncertainty Metrics */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Network className="w-5 h-5 text-navy-900" />
@@ -42,18 +60,27 @@ export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({ messages, 
               A2A 五智能體標準協議拓撲 &amp; 保形不確定性校準 (AI vs. AI Debate &amp; Conformal Calibration)
             </h3>
             <p className="text-[11px] text-slate-500">
-              對標香港金管局 Sandbox++：引入紅隊反方質詢官（Devil&apos;s Advocate）與分歧熵選擇性拒答機制
+              對標香港金管局 Sandbox++：實時逐跳推演「紅隊反方質詢官（Devil&apos;s Advocate）」與分歧熵選擇性拒答機制
             </p>
           </div>
         </div>
 
-        <button
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1 text-xs font-bold text-navy-900 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition"
-        >
-          {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          {expanded ? '收起 A2A 辯論細節' : '展開 A2A 辯論細節'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setReplayNonce((n) => n + 1)}
+            className="inline-flex items-center gap-1 text-xs font-bold text-white bg-navy-900 hover:bg-navy-800 px-3 py-1.5 rounded-xl transition"
+          >
+            <Play className="w-3.5 h-3.5 text-gold-500" />
+            重播 A2A 推演動畫
+          </button>
+          <button
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex items-center gap-1 text-xs font-bold text-navy-900 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition"
+          >
+            {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            {expanded ? '收起 A2A 辯論細節' : '展開 A2A 辯論細節'}
+          </button>
+        </div>
       </div>
 
       {/* Conformal Uncertainty Calibration Strip */}
@@ -96,7 +123,7 @@ export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({ messages, 
         </div>
       </div>
 
-      {/* Live 5-Agent SVG Topology */}
+      {/* Live Animated 5-Agent SVG Topology */}
       <div className="overflow-x-auto bg-slate-950 rounded-xl p-3 border border-slate-800">
         <svg viewBox="0 0 1080 118" className="w-full min-w-[780px] h-24">
           <defs>
@@ -107,18 +134,20 @@ export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({ messages, 
           {NODE_LAYOUT.map((node, idx) => {
             const msg = messages[idx];
             const palette = stanceColors(msg?.stance || 'PASS');
+            const isReached = idx + 1 <= activeHop;
+            const isCurrent = idx + 1 === activeHop && activeHop < 5;
             const nextNode = NODE_LAYOUT[idx + 1];
             const [line1, line2] = node.short.split('\n');
             return (
-              <g key={node.id}>
+              <g key={node.id} style={{ opacity: isReached ? 1 : 0.35, transition: 'opacity 240ms ease' }}>
                 {nextNode && (
                   <line
                     x1={node.x + 168}
                     y1={58}
                     x2={nextNode.x - 4}
                     y2={58}
-                    stroke="#C89B3C"
-                    strokeWidth="2"
+                    stroke={idx + 1 < activeHop ? '#C89B3C' : '#334155'}
+                    strokeWidth={idx + 1 < activeHop ? '2.5' : '1.5'}
                     strokeDasharray="5,4"
                     markerEnd="url(#a2aArrow)"
                   />
@@ -129,9 +158,9 @@ export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({ messages, 
                   width="168"
                   height="68"
                   rx="10"
-                  fill="#0B1F3A"
-                  stroke={palette.border}
-                  strokeWidth="2.5"
+                  fill={isCurrent ? '#1B3B6B' : '#0B1F3A'}
+                  stroke={isReached ? palette.border : '#334155'}
+                  strokeWidth={isCurrent ? '3.5' : '2.5'}
                 />
                 <text x={node.x + 84} y={47} fill="#FDE68A" fontSize="11" fontWeight="bold" textAnchor="middle">
                   {line1}
@@ -140,7 +169,7 @@ export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({ messages, 
                   {line2}
                 </text>
                 <text x={node.x + 84} y={82} fill="#94A3B8" fontSize="9.5" textAnchor="middle">
-                  {msg ? `${msg.intent} · ${msg.confidence}% · ${msg.latencyMs}ms` : 'READY'}
+                  {msg && isReached ? `${msg.intent} · ${msg.confidence}% · ${msg.latencyMs}ms` : 'WAITING...'}
                 </text>
               </g>
             );
@@ -148,17 +177,20 @@ export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({ messages, 
         </svg>
       </div>
 
-      {/* Expandable A2A Debate Message Stream */}
+      {/* Progressive A2A Debate Cards */}
       {expanded && (
         <div className="space-y-2">
           <div className="text-[11px] text-slate-600 font-medium">{calibration.calibrationNote}</div>
           <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
-            {messages.map((m) => {
+            {messages.map((m, idx) => {
               const p = stanceColors(m.stance);
+              const visible = idx + 1 <= activeHop;
               return (
                 <div
                   key={m.id}
-                  className="rounded-xl border border-slate-200 p-3 text-xs flex flex-col justify-between gap-2 bg-slate-50/70"
+                  className={`rounded-xl border border-slate-200 p-3 text-xs flex flex-col justify-between gap-2 bg-slate-50/70 transition-all duration-300 ${
+                    visible ? 'opacity-100 translate-y-0' : 'opacity-25 translate-y-1'
+                  }`}
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-1">

@@ -8,6 +8,7 @@ import {
   Globe,
   LayoutDashboard,
   Link2,
+  ScanLine,
   ShieldCheck,
 } from 'lucide-react';
 import type {
@@ -53,8 +54,11 @@ const IntegrationsView = lazy(() =>
 const LiveGuardrailView = lazy(() =>
   import('./components/LiveGuardrailView.tsx').then((m) => ({ default: m.LiveGuardrailView }))
 );
+const OmniDocStudio = lazy(() =>
+  import('./components/OmniDocStudio.tsx').then((m) => ({ default: m.OmniDocStudio }))
+);
 
-type NavTab = 'hub' | 'cockpit' | 'policy' | 'guardrail' | 'ledger' | 'integrate';
+type NavTab = 'hub' | 'cockpit' | 'omnidoc' | 'policy' | 'guardrail' | 'ledger' | 'integrate';
 
 export function App() {
   const [locale, setLocale] = useState<Locale>('zh-HK');
@@ -199,9 +203,17 @@ export function App() {
     }
   };
 
+  const handleSendOmniDocToCockpit = async (created: ChangeRequestInput) => {
+    setCases((prev) => [created, ...prev]);
+    setSelectedKey(created.key);
+    setActiveNav('cockpit');
+    await handleRunSingleDualAudit(created);
+  };
+
   const navItems: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
     { id: 'hub', label: t(locale, 'navHub'), icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'cockpit', label: t(locale, 'navCockpit'), icon: <Cpu className="w-4 h-4" /> },
+    { id: 'omnidoc', label: t(locale, 'navOmniDoc'), icon: <ScanLine className="w-4 h-4" /> },
     { id: 'policy', label: t(locale, 'navPolicy'), icon: <BookOpen className="w-4 h-4" /> },
     { id: 'guardrail', label: t(locale, 'navGuardrail'), icon: <ArrowRightLeft className="w-4 h-4" /> },
     { id: 'ledger', label: t(locale, 'navLedger'), icon: <Link2 className="w-4 h-4" /> },
@@ -358,6 +370,14 @@ export function App() {
                 onRunDualAudit={handleRunSingleDualAudit}
                 onApplyRemediation={handleApplyRemediation}
                 onRecordDecision={handleRecordDecision}
+              />
+            )}
+
+            {activeNav === 'omnidoc' && (
+              <OmniDocStudio
+                locale={locale}
+                maasConfig={maasConfig}
+                onSendToCockpit={handleSendOmniDocToCockpit}
               />
             )}
 

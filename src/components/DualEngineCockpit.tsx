@@ -481,8 +481,12 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
         </div>
       )}
 
-      {/* v3.0 A2A 5-Agent Debate Topology & Conformal Calibration */}
-      <A2ADebateTopology messages={a2aMessages} calibration={uncertaintyCalibration} />
+      {/* v3.0 / v4.0 Animated A2A 5-Agent Debate Topology & Conformal Calibration */}
+      <A2ADebateTopology
+        messages={a2aMessages}
+        calibration={uncertaintyCalibration}
+        triggerSeq={`${currentCase.key}:${arbitration?.auditedAt || 'init'}`}
+      />
 
       {/* Cockpit Sub-Tabs */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">

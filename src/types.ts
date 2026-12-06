@@ -359,3 +359,50 @@ export interface McpInvocationResponse {
   ok: boolean;
   result: unknown;
 }
+
+export type ImageEnhanceMode = 'enhanced' | 'binarize' | 'original';
+
+export type OcrLang = 'chi_tra+eng' | 'chi_sim+eng' | 'eng';
+
+export interface PreprocessedImageResult {
+  originalDataUrl: string;
+  processedDataUrl: string;
+  width: number;
+  height: number;
+  estimatedSharpness: number;
+}
+
+export interface OmniDocParseResult {
+  fileName: string;
+  fileType: string;
+  parserUsed: string;
+  rawText: string;
+  correctedText: string;
+  correctionsApplied: string[];
+  confidence: number;
+  pageCount: number;
+  isImageOrScan: boolean;
+  previewOriginalUrl?: string;
+  previewEnhancedUrl?: string;
+  latencyMs: number;
+}
+
+export interface CrossDocContradiction {
+  id: string;
+  dimension: string;
+  severity: Severity;
+  primaryClaim: string;
+  attachmentClaim: string;
+  regulatoryRef: string;
+  riskPenalty: number;
+}
+
+export interface CrossDocVerificationResult {
+  primaryTitle: string;
+  attachmentTitle: string;
+  contradictionCount: number;
+  overallRiskScore: number;
+  verdict: ComplianceStatus;
+  contradictions: CrossDocContradiction[];
+  alignedDimensions: string[];
+}

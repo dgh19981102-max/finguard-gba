@@ -35,6 +35,7 @@ import type {
   SceneType,
 } from '../types.ts';
 import { POLICY_PROFILES } from '../engine/complianceEngine.ts';
+import { parseAnyFinancialFile } from '../engine/omniDocParser.ts';
 import { t, verdictBadgeStyle } from '../i18n.ts';
 
 interface ExecutiveHubProps {
@@ -116,19 +117,23 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
       ? cases
       : cases.filter((c) => (c.sceneType || 'change-gate') === sceneFilter);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadedFileName(file.name);
+    setUploadedFileName(`${file.name} (parsing...)`);
     if (!newTitle.trim()) {
       setNewTitle(`[Document Audit] ${file.name.replace(/\.[^.]+$/, '')}`);
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = String(reader.result || '').slice(0, 6000);
-      setNewDesc(content);
-    };
-    reader.readAsText(file);
+    try {
+      const res = await parseAnyFinancialFile(file, { enhanceMode: 'enhanced', ocrLang: 'eng' });
+      setUploadedFileName(`${file.name} ✓ (${res.confidence}%)`);
+      setNewDesc(res.correctedText.slice(0, 6000));
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => setNewDesc(String(reader.result || '').slice(0, 6000));
+      reader.readAsText(file);
+      setUploadedFileName(file.name);
+    }
   };
 
   const effectiveStatus = (key: string) => {
@@ -497,17 +502,17 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
             <h3 className="text-lg font-bold text-slate-900">{t(locale, 'newChangeBtn')}</h3>
             <div className="rounded-xl border border-dashed border-navy-700/40 bg-slate-50 p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-slate-600">
-                支援直接上傳 <strong>.txt / .md / .json / .csv</strong> 業務合約、營銷文案或變更規格書即時預審
+                支援導入 <strong>PDF / Word (.docx) / Excel (.xlsx) / 手機實拍圖 (.jpg/.png) / EML / TXT</strong> 自動識別預審
                 {uploadedFileName && (
                   <span className="ml-2 font-mono text-emerald-700 font-bold">✓ {uploadedFileName}</span>
                 )}
               </div>
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-navy-900 cursor-pointer hover:bg-slate-100">
                 <Upload className="w-3.5 h-3.5" />
-                導入本地文檔
+                導入全格式文檔 / 實拍圖
                 <input
                   type="file"
-                  accept=".txt,.md,.json,.csv"
+                  accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md,.json,.html,.htm,.eml,.xml,.yaml,.yml,.jpg,.jpeg,.png,.webp,.bmp"
                   onChange={handleFileUpload}
                   className="hidden"
                 />

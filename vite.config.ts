@@ -13,6 +13,10 @@ export default defineConfig({
             if (id.includes('d3-') || id.includes('victory-vendor')) return 'vendor-d3';
             if (id.includes('recharts')) return 'vendor-recharts';
             if (id.includes('react-dom') || id.includes('react/')) return 'vendor-react';
+            if (id.includes('pdfjs-dist')) return 'lazy-pdfjs';
+            if (id.includes('mammoth')) return 'lazy-mammoth';
+            if (id.includes('xlsx')) return 'lazy-xlsx';
+            if (id.includes('tesseract.js')) return 'lazy-ocr';
           }
         },
       },

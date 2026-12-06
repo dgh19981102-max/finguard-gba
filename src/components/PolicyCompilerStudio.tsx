@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpenCheck, CheckCircle, Code2, Network, Search, Sparkles, TrendingUp, Trash2 } from 'lucide-react';
+import { Blocks, BookOpenCheck, CheckCircle, Code2, Network, Plus, Search, Sparkles, TrendingUp, Trash2 } from 'lucide-react';
 import type {
   ChangeRequestInput,
   CompiledSopResponse,
@@ -10,10 +10,37 @@ import type {
   PolicyProfileId,
   RegulatorySopDoc,
 } from '../types.ts';
-import { simulatePolicyDrift } from '../engine/complianceEngine.ts';
+import { auditFinancialChange, simulatePolicyDrift } from '../engine/complianceEngine.ts';
 import { compileSopToRules } from '../engine/maasClient.ts';
 import { queryRegulatoryKnowledgeGraph, REG_KG_AUTHORITY_MAP } from '../engine/regKnowledgeGraph.ts';
 import { t, verdictBadgeStyle } from '../i18n.ts';
+
+const NO_CODE_TEMPLATES = [
+  {
+    code: 'VA-SFC-01',
+    name: '虛擬資產及穩定幣上線門禁',
+    framework: 'SFC Virtual Asset Framework',
+    triggers: ['stablecoin', 'virtual asset', 'crypto', '穩定幣', '虛擬資產'],
+    evidences: ['sfc license', 'cold wallet audit', 'segregated custody', '牌照核驗', '冷錢包審計'],
+    penalty: 32,
+  },
+  {
+    code: 'FX-GBA-02',
+    name: '大額跨境匯款雙重匯率熔斷',
+    framework: 'HKMA Treasury & Liquidity Control',
+    triggers: ['fx', 'remittance', 'cross-border', '換匯', '跨境匯款'],
+    evidences: ['fx circuit breaker', 'dual limit', '匯率熔斷', '雙重限額'],
+    penalty: 24,
+  },
+  {
+    code: 'AI-COPY-03',
+    name: '零售 AI 營銷文案禁保本紅線',
+    framework: 'SFC Code of Conduct',
+    triggers: ['campaign', 'marketing', '推廣文案', '理財宣傳'],
+    evidences: ['risk disclosure', 'suitability', '風險披露', '適當性'],
+    penalty: 28,
+  },
+];
 
 const QUICK_KG_QUESTIONS = [
   '跨境電匯制裁名單篩查可以延後到 T+1 批處理嗎？',
@@ -52,6 +79,77 @@ export const PolicyCompilerStudio: React.FC<PolicyCompilerStudioProps> = ({
   const [publishedBanner, setPublishedBanner] = useState('');
   const [kgQuestion, setKgQuestion] = useState(QUICK_KG_QUESTIONS[0]);
   const kgResult = useMemo(() => queryRegulatoryKnowledgeGraph(kgQuestion, 3), [kgQuestion]);
+
+  // No-Code Rule Builder state (Addresses Cyberport Scenario 7)
+  const [ncCode, setNcCode] = useState(NO_CODE_TEMPLATES[0].code);
+  const [ncName, setNcName] = useState(NO_CODE_TEMPLATES[0].name);
+  const [ncFramework, setNcFramework] = useState(NO_CODE_TEMPLATES[0].framework);
+  const [ncTriggers, setNcTriggers] = useState<string[]>(NO_CODE_TEMPLATES[0].triggers);
+  const [ncEvidences, setNcEvidences] = useState<string[]>(NO_CODE_TEMPLATES[0].evidences);
+  const [ncPenalty, setNcPenalty] = useState<number>(NO_CODE_TEMPLATES[0].penalty);
+  const [ncNewTrigger, setNcNewTrigger] = useState('');
+  const [ncNewEvidence, setNcNewEvidence] = useState('');
+  const [ncSampleText, setNcSampleText] = useState(
+    '擬上線港幣穩定幣 (stablecoin) 跨境清算通道，暫未配置冷錢包審計與牌照核驗。'
+  );
+  const [ncSavedMsg, setNcSavedMsg] = useState('');
+
+  const ncLiveReport = useMemo(() => {
+    const draftRule: CustomRule = {
+      id: 'nc-preview',
+      code: ncCode || 'NC-01',
+      name: ncName || 'Custom Block Rule',
+      framework: ncFramework || 'Internal Policy',
+      triggerKeywords: ncTriggers.join(', '),
+      requiredEvidenceKeywords: ncEvidences.join(', '),
+      penalty: ncPenalty,
+    };
+    return auditFinancialChange(
+      {
+        key: 'SANDBOX-TEST',
+        summary: ncName,
+        description: ncSampleText,
+        priority: 'High',
+        reporterName: 'Staff A',
+        reporterId: 'u-a',
+        assigneeName: 'Staff B',
+        assigneeId: 'u-b',
+      },
+      sopDocs,
+      { policyProfile, customRules: [draftRule] }
+    );
+  }, [ncCode, ncName, ncFramework, ncTriggers, ncEvidences, ncPenalty, ncSampleText, sopDocs, policyProfile]);
+
+  const handleLoadNcTemplate = (tpl: (typeof NO_CODE_TEMPLATES)[number]) => {
+    setNcCode(tpl.code);
+    setNcName(tpl.name);
+    setNcFramework(tpl.framework);
+    setNcTriggers(tpl.triggers);
+    setNcEvidences(tpl.evidences);
+    setNcPenalty(tpl.penalty);
+    setNcSavedMsg('');
+  };
+
+  const handlePublishNoCodeRule = () => {
+    const built: CustomRule = {
+      id: `nc-${Date.now()}`,
+      code: ncCode.trim() || 'NC-01',
+      name: ncName.trim() || 'No-Code Custom Rule',
+      framework: ncFramework.trim() || 'Internal Compliance',
+      triggerKeywords: ncTriggers.join(', '),
+      requiredEvidenceKeywords: ncEvidences.join(', '),
+      penalty: ncPenalty,
+      createdAt: new Date().toISOString(),
+    };
+    onPublishRules([built]);
+    setDriftResult(
+      simulatePolicyDrift(cases, [built], sopDocs, {
+        existingCustomRules: customRules,
+        policyProfile,
+      })
+    );
+    setNcSavedMsg(`積木規則 [${built.code}] 已發布生效，並完成全量存量變更 Policy Drift 回測！`);
+  };
 
   const handleSelectSop = (id: string) => {
     setSelectedSopId(id);
@@ -394,6 +492,181 @@ export const PolicyCompilerStudio: React.FC<PolicyCompilerStudioProps> = ({
           </div>
         </div>
       )}
+
+      {/* v4.0 No-Code Rule Builder Studio (Addresses Cyberport Scenario 7) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-navy-900 flex items-center gap-2">
+              <Blocks className="w-4 h-4 text-gold-500" />
+              職員無代碼合規規則積木工坊 (No-Code Rule Builder · 對應數碼港場景 7)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              無需編程即可像搭積木般自由拼裝觸發詞、必備合規證據與罰分權重，實時沙盒預演並一鍵熱更新至 8 域規則引擎。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {NO_CODE_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.code}
+                onClick={() => handleLoadNcTemplate(tpl)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                  ncCode === tpl.code
+                    ? 'bg-navy-900 text-white border-navy-900'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {tpl.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+          <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                value={ncCode}
+                onChange={(e) => setNcCode(e.target.value)}
+                placeholder="規則編號"
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold bg-white"
+              />
+              <input
+                value={ncName}
+                onChange={(e) => setNcName(e.target.value)}
+                placeholder="規則名稱"
+                className="col-span-2 rounded-lg border border-slate-300 px-2.5 py-1.5 font-bold bg-white"
+              />
+            </div>
+
+            {/* Trigger Chips */}
+            <div className="space-y-1.5">
+              <div className="font-bold text-slate-700">IF 文本包含以下任意觸發積木：</div>
+              <div className="flex flex-wrap gap-1.5">
+                {ncTriggers.map((kw) => (
+                  <button
+                    key={kw}
+                    onClick={() => setNcTriggers((prev) => prev.filter((x) => x !== kw))}
+                    className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-mono text-[11px]"
+                    title="點擊移除積木"
+                  >
+                    {kw} ×
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  value={ncNewTrigger}
+                  onChange={(e) => setNcNewTrigger(e.target.value)}
+                  placeholder="新增觸發詞（如 穩定幣）"
+                  className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 bg-white"
+                />
+                <button
+                  onClick={() => {
+                    if (!ncNewTrigger.trim()) return;
+                    setNcTriggers((p) => [...p, ncNewTrigger.trim()]);
+                    setNcNewTrigger('');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-navy-900 text-white font-bold"
+                >
+                  <Plus className="w-3.5 h-3.5" /> 加積木
+                </button>
+              </div>
+            </div>
+
+            {/* Evidence Chips */}
+            <div className="space-y-1.5">
+              <div className="font-bold text-slate-700">THEN 必須具備以下合規證據積木（否則扣 +{ncPenalty} 分）：</div>
+              <div className="flex flex-wrap gap-1.5">
+                {ncEvidences.map((kw) => (
+                  <button
+                    key={kw}
+                    onClick={() => setNcEvidences((prev) => prev.filter((x) => x !== kw))}
+                    className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 font-mono text-[11px]"
+                    title="點擊移除積木"
+                  >
+                    {kw} ×
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  value={ncNewEvidence}
+                  onChange={(e) => setNcNewEvidence(e.target.value)}
+                  placeholder="新增必備證據（如 牌照核驗）"
+                  className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 bg-white"
+                />
+                <button
+                  onClick={() => {
+                    if (!ncNewEvidence.trim()) return;
+                    setNcEvidences((p) => [...p, ncNewEvidence.trim()]);
+                    setNcNewEvidence('');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-bold"
+                >
+                  <Plus className="w-3.5 h-3.5" /> 加積木
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="font-bold text-slate-700">風險扣分權重 (+{ncPenalty}):</span>
+              <input
+                type="range"
+                min={5}
+                max={40}
+                value={ncPenalty}
+                onChange={(e) => setNcPenalty(Number(e.target.value))}
+                className="flex-1"
+              />
+            </div>
+          </div>
+
+          {/* Live Sandbox Tester & Publish */}
+          <div className="space-y-3 flex flex-col justify-between bg-white border border-slate-200 rounded-xl p-4">
+            <div className="space-y-2">
+              <div className="font-bold text-navy-900">積木即時測試沙盒（隨打隨測）：</div>
+              <textarea
+                rows={4}
+                value={ncSampleText}
+                onChange={(e) => setNcSampleText(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 p-2.5 text-xs bg-slate-50"
+              />
+              {(() => {
+                const hit = ncLiveReport.checks.find((c) => c.controlId === (ncCode || 'NC-01'));
+                return (
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 flex items-center justify-between gap-2">
+                    <span className="text-slate-700">
+                      {hit ? hit.evidence : '未命中當前積木規則的觸發條件。'}
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-bold border shrink-0 ${verdictBadgeStyle(
+                        hit?.status || 'PASS'
+                      )}`}
+                    >
+                      {hit?.status || 'NOT TRIGGERED'}
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="space-y-2">
+              <button
+                onClick={handlePublishNoCodeRule}
+                className="w-full py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white font-bold text-xs shadow-sm"
+              >
+                發布無代碼積木規則至全局引擎 + 立即跑 Policy Drift 回測
+              </button>
+              {ncSavedMsg && (
+                <div className="text-emerald-700 font-semibold text-xs bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+                  {ncSavedMsg}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

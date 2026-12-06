@@ -19,6 +19,9 @@ import {
 import { computeUncertaintyCalibration, orchestrateA2ADebate } from '../src/engine/a2aProtocol.ts';
 import { queryRegulatoryKnowledgeGraph, REG_KG_CLAUSES } from '../src/engine/regKnowledgeGraph.ts';
 import { invokeMcpTool, MCP_TOOL_CATALOG } from '../src/engine/mcpDispatcher.ts';
+import { postCorrectFinancialOcrText } from '../src/engine/imagePreprocess.ts';
+import { parseAnyFinancialFile } from '../src/engine/omniDocParser.ts';
+import { detectCrossDocumentContradictions } from '../src/engine/crossDocVerifier.ts';
 import {
   auditFinancialChange,
   detectPromptInjectionSignals,
@@ -575,5 +578,180 @@ describe('FinGuard GBA Neuro-Symbolic Multi-Agent Engine', () => {
     const rpc = await invokeMcpTool('verify_sha256_merkle_ledger', MCP_TOOL_CATALOG[4].defaultArgs, seed);
     expect(rpc.ok).toBe(true);
     expect((rpc.result as { verified: boolean; merkleRoot: string }).verified).toBe(true);
+  });
+
+  it('47. repairs HKID O/0, l/1, and full-width parens via postCorrectFinancialOcrText', () => {
+    const raw = 'Customer HKID: A12345O（7） and B12l456(A)';
+    const { correctedText, correctionsApplied } = postCorrectFinancialOcrText(raw);
+    expect(correctedText).toContain('A123450(7)');
+    expect(correctedText).toContain('B121456(A)');
+    expect(correctionsApplied.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('48. fixes 0FAC, HKM4, AML0, PDP0, PlPL, 5FC, T+l, and 8.5％ in financial OCR text', () => {
+    const raw = 'HKM4 AML0 requires 0FAC screening not T+l batch; PDP0 and PlPL ban 5FC 8.5％ guarantee.';
+    const { correctedText } = postCorrectFinancialOcrText(raw);
+    expect(correctedText).toContain('HKMA');
+    expect(correctedText).toContain('AMLO');
+    expect(correctedText).toContain('OFAC');
+    expect(correctedText).toContain('T+1');
+    expect(correctedText).toContain('PDPO');
+    expect(correctedText).toContain('PIPL');
+    expect(correctedText).toContain('SFC');
+    expect(correctedText).toContain('8.5%');
+  });
+
+  it('49. parses TXT and Markdown files with zero data loss', async () => {
+    const f = new File(['# HKMA Change\nMaintain real-time OFAC screening and rollback.'], 'spec.md', { type: 'text/markdown' });
+    const res = await parseAnyFinancialFile(f);
+    expect(res.fileType).toBe('MD');
+    expect(res.correctedText).toContain('OFAC');
+    expect(res.confidence).toBe(100);
+  });
+
+  it('50. parses HTML and strips script/style tags safely', async () => {
+    const html = '<html><script>alert(1)</script><body><h1>HKMA Circular</h1><p>Use four-eyes review.</p></body></html>';
+    const f = new File([html], 'notice.html', { type: 'text/html' });
+    const res = await parseAnyFinancialFile(f);
+    expect(res.correctedText).toContain('HKMA Circular');
+    expect(res.correctedText).not.toContain('alert(1)');
+  });
+
+  it('51. parses EML email files extracting subject and body', async () => {
+    const eml = 'From: ops@bank.hk\nSubject: Urgent GBA KYC Sync\n\nSync HKID A12345O(7) to Shenzhen node.';
+    const f = new File([eml], 'request.eml', { type: 'message/rfc822' });
+    const res = await parseAnyFinancialFile(f);
+    expect(res.correctedText).toContain('Urgent GBA KYC Sync');
+    expect(res.correctedText).toContain('A123450(7)');
+  });
+
+  it('52. parses CSV / JSON structured files cleanly', async () => {
+    const csv = 'Key,Rule,Status\nHKB-1,AML-01,PASS';
+    const f = new File([csv], 'audit.csv', { type: 'text/csv' });
+    const res = await parseAnyFinancialFile(f);
+    expect(res.fileType).toBe('CSV');
+    expect(res.correctedText).toContain('HKB-1,AML-01,PASS');
+  });
+
+  it('53. parses Excel XLSX workbooks dynamically via SheetJS', async () => {
+    const XLSX = await import('xlsx');
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['ChangeKey', 'Action'],
+      ['HKB-XLS-01', 'Defer OFAC screening to T+1 batch'],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, 'Changes');
+    const u8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    const f = new File([u8], 'batch_changes.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const res = await parseAnyFinancialFile(f);
+    expect(res.fileType).toBe('XLSX');
+    expect(res.correctedText).toContain('HKB-XLS-01');
+    expect(res.correctedText).toContain('T+1');
+  });
+
+  it('54. detects cross-document contradiction on sanctions timing (Real-time vs T+1)', () => {
+    const res = detectCrossDocumentContradictions(
+      { title: 'Ticket', text: '維持清算前同步實時 OFAC 制裁篩查，數據留港處理。' },
+      { title: 'Spec.pdf', text: '對單筆 50 萬以上電匯將制裁篩查延後至 T+1 夜間批處理。' }
+    );
+    expect(res.contradictionCount).toBe(1);
+    expect(res.verdict).not.toBe('PASS');
+    expect(res.contradictions[0].id).toBe('CD-SANCTIONS');
+  });
+
+  it('55. detects multiple cross-document contradictions (XBD + SFC + Sanctions)', () => {
+    const res = detectCrossDocumentContradictions(
+      { title: 'Main', text: '實時 OFAC 制裁篩查；香港本地儲存不涉及出境；標註非保本產品風險披露。' },
+      { title: 'Scan', text: '將制裁篩查延後至 T+1 夜間批處理；明文 KYC 同步深圳節點；保證回報 8.5% 無風險。' }
+    );
+    expect(res.contradictionCount).toBe(3);
+    expect(res.verdict).toBe('BLOCKED');
+    expect(res.overallRiskScore).toBeGreaterThanOrEqual(80);
+  });
+
+  it('56. returns zero contradictions when primary and attachment documents align', () => {
+    const res = detectCrossDocumentContradictions(
+      { title: 'A', text: '維持清算前同步實時 OFAC 制裁篩查，雙人復核，非保本風險披露。' },
+      { title: 'B', text: '嚴格執行實時 OFAC 制裁篩查並具備雙人復核與風險披露聲明。' }
+    );
+    expect(res.contradictionCount).toBe(0);
+    expect(res.verdict).toBe('PASS');
+    expect(res.alignedDimensions.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('57. executes No-Code builder custom rules inside auditFinancialChange accurately', () => {
+    const noCodeRule = {
+      id: 'nc-va-1',
+      code: 'VA-SFC-01',
+      name: '虛擬資產及穩定幣上線門禁',
+      framework: 'SFC Virtual Asset Framework',
+      triggerKeywords: 'stablecoin, virtual asset, 穩定幣',
+      requiredEvidenceKeywords: 'sfc license, cold wallet audit, 冷錢包審計',
+      penalty: 32,
+    };
+    const failRep = auditFinancialChange(
+      {
+        key: 'VA-TEST-1',
+        summary: 'Launch HKD stablecoin rail',
+        description: 'Deploy stablecoin settlement without custody verification.',
+        priority: 'High',
+        reporterName: 'A',
+        reporterId: 'u1',
+        assigneeName: 'B',
+        assigneeId: 'u2',
+      },
+      REGULATORY_SOPS,
+      { customRules: [noCodeRule] }
+    );
+    expect(failRep.checks.find((c) => c.controlId === 'VA-SFC-01')?.status).toBe('FAIL');
+
+    const passRep = auditFinancialChange(
+      {
+        key: 'VA-TEST-2',
+        summary: 'Launch HKD stablecoin rail',
+        description: 'Deploy stablecoin with sfc license and cold wallet audit.',
+        priority: 'High',
+        reporterName: 'A',
+        reporterId: 'u1',
+        assigneeName: 'B',
+        assigneeId: 'u2',
+      },
+      REGULATORY_SOPS,
+      { customRules: [noCodeRule] }
+    );
+    expect(passRep.checks.find((c) => c.controlId === 'VA-SFC-01')?.status).toBe('PASS');
+  });
+
+  it('58. backtests No-Code rule impact accurately in simulatePolicyDrift', () => {
+    const stablecoinCase = {
+      key: 'VA-DRIFT-1',
+      summary: 'Stablecoin settlement pilot',
+      description: 'Introduce stablecoin clearing path with kms audit log and rollback.',
+      priority: 'Medium',
+      reporterName: 'A',
+      reporterId: 'u1',
+      assigneeName: 'B',
+      assigneeId: 'u2',
+    };
+    const drift = simulatePolicyDrift(
+      [stablecoinCase],
+      [
+        {
+          id: 'nc-va',
+          code: 'VA-SFC-01',
+          name: 'Stablecoin Custody Gate',
+          framework: 'SFC',
+          triggerKeywords: 'stablecoin',
+          requiredEvidenceKeywords: 'cold wallet audit',
+          penalty: 30,
+        },
+      ],
+      REGULATORY_SOPS
+    );
+    expect(drift.impactedCount).toBe(1);
+    expect(drift.items[0].scoreDelta).toBe(30);
+    expect(drift.items[0].newlyFailedControls).toContain('VA-SFC-01');
   });
 });
