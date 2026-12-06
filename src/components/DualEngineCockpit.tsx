@@ -33,9 +33,11 @@ import {
   generateAuditNarrative,
   generateSmartRemediationPatch,
 } from '../engine/complianceEngine.ts';
+import { computeUncertaintyCalibration, orchestrateA2ADebate } from '../engine/a2aProtocol.ts';
 import { simulatePromptInjectionVeto } from '../engine/arbitrationEngine.ts';
 import { sanitizePiiForEgress } from '../engine/piiFirewall.ts';
 import { t, verdictBadgeStyle } from '../i18n.ts';
+import { A2ADebateTopology } from './A2ADebateTopology.tsx';
 
 interface DualEngineCockpitProps {
   locale: Locale;
@@ -95,6 +97,8 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
 
   const activeText = locale === 'en' ? currentCase.descriptionEn || currentCase.description : currentCase.description;
   const highlightSpans = extractHighlightSpans(activeText);
+  const uncertaintyCalibration = computeUncertaintyCalibration(ruleReport, arbitration);
+  const a2aMessages = orchestrateA2ADebate(currentCase, ruleReport, arbitration);
 
   useEffect(() => {
     setWhatIfInput('');
@@ -476,6 +480,9 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
           </div>
         </div>
       )}
+
+      {/* v3.0 A2A 5-Agent Debate Topology & Conformal Calibration */}
+      <A2ADebateTopology messages={a2aMessages} calibration={uncertaintyCalibration} />
 
       {/* Cockpit Sub-Tabs */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">

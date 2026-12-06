@@ -41,7 +41,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 : `SECURITY ALERT: Tampering Detected at Ledger Block Index #${integrity.brokenIndex}`}
             </div>
             <div className="text-xs font-mono opacity-80 mt-0.5">
-              Latest Head Digest: {integrity.latestHash} · Standard: SEC Rule 17a-4 WORM / HKMA Audit Trail
+              Head Digest: {integrity.latestHash} · <strong>Merkle Root: {integrity.merkleRoot}</strong> · SEC Rule 17a-4 WORM
             </div>
           </div>
         </div>

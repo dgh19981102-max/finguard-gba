@@ -88,13 +88,44 @@ export async function appendLedgerEntry(
 }
 
 /**
- * Verify cryptographic integrity across the entire newest-first hash-chained governance ledger.
+ * Compute real SHA-256 Merkle Tree root over all governance ledger block hashes.
+ */
+export async function computeMerkleRoot(entries: LedgerEntry[]): Promise<string> {
+  if (!Array.isArray(entries) || entries.length === 0) return 'GENESIS_MERKLE';
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error('Web Crypto subtle API unavailable.');
+
+  const encoder = new TextEncoder();
+  let layer = entries.map((e) => e.entryHash || '0000000000000000');
+  while (layer.length > 1) {
+    const next: string[] = [];
+    for (let i = 0; i < layer.length; i += 2) {
+      const left = layer[i];
+      const right = layer[i + 1] ?? left;
+      const digest = await subtle.digest('SHA-256', encoder.encode(`${left}|${right}`));
+      next.push(toHex(digest).slice(0, 16));
+    }
+    layer = next;
+  }
+  return layer[0];
+}
+
+/**
+ * Verify cryptographic integrity across the entire newest-first hash-chained governance ledger,
+ * and compute the real SHA-256 Merkle Root digest.
  */
 export async function verifyLedgerIntegrity(entries: LedgerEntry[]): Promise<LedgerIntegrityResult> {
   if (!Array.isArray(entries) || entries.length === 0) {
-    return { verified: true, totalRecords: 0, brokenIndex: null, latestHash: 'GENESIS' };
+    return {
+      verified: true,
+      totalRecords: 0,
+      brokenIndex: null,
+      latestHash: 'GENESIS',
+      merkleRoot: 'GENESIS_MERKLE',
+    };
   }
 
+  const merkleRoot = await computeMerkleRoot(entries);
   const chronological = [...entries].reverse();
   let expectedPrev = chronological[0]?.prevHash === 'GENESIS' ? 'GENESIS' : chronological[0]?.prevHash || 'GENESIS';
 
@@ -106,6 +137,7 @@ export async function verifyLedgerIntegrity(entries: LedgerEntry[]): Promise<Led
         totalRecords: entries.length,
         brokenIndex: entries.length - 1 - i,
         latestHash: entries[0]?.entryHash || 'INVALID',
+        merkleRoot,
       };
     }
 
@@ -126,6 +158,7 @@ export async function verifyLedgerIntegrity(entries: LedgerEntry[]): Promise<Led
         totalRecords: entries.length,
         brokenIndex: entries.length - 1 - i,
         latestHash: entries[0]?.entryHash || 'TAMPERED',
+        merkleRoot,
       };
     }
     expectedPrev = rec.entryHash;
@@ -136,6 +169,7 @@ export async function verifyLedgerIntegrity(entries: LedgerEntry[]): Promise<Led
     totalRecords: entries.length,
     brokenIndex: null,
     latestHash: entries[0]?.entryHash || 'GENESIS',
+    merkleRoot,
   };
 }
 

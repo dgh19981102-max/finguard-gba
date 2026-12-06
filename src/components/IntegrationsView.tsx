@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { CheckCircle2, CloudLightning, Copy, Server, Webhook } from 'lucide-react';
-import type { Locale, MaasConfig } from '../types.ts';
+import { CheckCircle2, CloudLightning, Copy, Play, Server, Webhook } from 'lucide-react';
+import type { LedgerEntry, Locale, MaasConfig, McpInvocationResponse } from '../types.ts';
 import { DEFAULT_SCNET_ENDPOINT, SCNET_MODELS } from '../engine/maasClient.ts';
+import { invokeMcpTool, MCP_TOOL_CATALOG } from '../engine/mcpDispatcher.ts';
 
 interface IntegrationsViewProps {
   locale: Locale;
   config: MaasConfig;
+  ledgerEntries: LedgerEntry[];
   onChangeConfig: (cfg: MaasConfig) => void;
 }
 
@@ -32,10 +34,44 @@ const SAMPLE_MCP = `{
   ]
 }`;
 
-export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ config, onChangeConfig }) => {
+export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
+  config,
+  ledgerEntries,
+  onChangeConfig,
+}) => {
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'ok' | 'err'>('idle');
   const [testMsg, setTestMsg] = useState('');
   const [copiedCurl, setCopiedCurl] = useState(false);
+
+  const [selectedTool, setSelectedTool] = useState(MCP_TOOL_CATALOG[0].name);
+  const [mcpArgsText, setMcpArgsText] = useState(JSON.stringify(MCP_TOOL_CATALOG[0].defaultArgs, null, 2));
+  const [mcpResponse, setMcpResponse] = useState<McpInvocationResponse | null>(null);
+
+  const handleSelectMcpTool = (name: string) => {
+    setSelectedTool(name);
+    const tool = MCP_TOOL_CATALOG.find((t) => t.name === name);
+    if (tool) {
+      setMcpArgsText(JSON.stringify(tool.defaultArgs, null, 2));
+    }
+    setMcpResponse(null);
+  };
+
+  const handleRunMcpTool = async () => {
+    try {
+      const parsed = JSON.parse(mcpArgsText) as Record<string, unknown>;
+      const res = await invokeMcpTool(selectedTool, parsed, ledgerEntries);
+      setMcpResponse(res);
+    } catch (err) {
+      setMcpResponse({
+        jsonrpc: '2.0',
+        id: 'err',
+        tool: selectedTool,
+        latencyMs: 1,
+        ok: false,
+        result: { error: `Invalid JSON arguments: ${err instanceof Error ? err.message : String(err)}` },
+      });
+    }
+  };
 
   const handleTestConnection = async () => {
     if (config.mode === 'offline-sandbox') {
@@ -207,13 +243,48 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ config, onCh
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
-          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <Server className="w-4 h-4 text-purple-600" />
-            Enterprise Agent MCP Protocol Manifest (Zero-Jira Vendor Neutral)
-          </h3>
-          <pre className="bg-slate-950 text-sky-300 rounded-xl p-4 text-[11px] font-mono overflow-x-auto leading-relaxed">
-            {SAMPLE_MCP}
-          </pre>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Server className="w-4 h-4 text-purple-600" />
+              Interactive MCP JSON-RPC 2.0 Playground (現場實調 5 大封裝工具)
+            </h3>
+            <button
+              onClick={handleRunMcpTool}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold"
+            >
+              <Play className="w-3.5 h-3.5 text-gold-500" />
+              Invoke MCP Tool
+            </button>
+          </div>
+
+          <select
+            value={selectedTool}
+            onChange={(e) => handleSelectMcpTool(e.target.value)}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold bg-slate-50"
+          >
+            {MCP_TOOL_CATALOG.map((tool) => (
+              <option key={tool.name} value={tool.name}>
+                {tool.name} — {tool.title}
+              </option>
+            ))}
+          </select>
+
+          <textarea
+            rows={5}
+            value={mcpArgsText}
+            onChange={(e) => setMcpArgsText(e.target.value)}
+            className="w-full bg-slate-950 text-sky-300 rounded-xl p-3 text-[11px] font-mono leading-relaxed"
+          />
+
+          {mcpResponse ? (
+            <pre className="bg-slate-900 text-emerald-300 rounded-xl p-3.5 text-[11px] font-mono overflow-x-auto max-h-56 leading-relaxed">
+              {JSON.stringify(mcpResponse, null, 2)}
+            </pre>
+          ) : (
+            <pre className="bg-slate-950 text-slate-400 rounded-xl p-3.5 text-[11px] font-mono overflow-x-auto leading-relaxed">
+              {SAMPLE_MCP}
+            </pre>
+          )}
         </div>
       </div>
     </div>

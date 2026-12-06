@@ -163,11 +163,11 @@ function runSandboxSemanticRound1(
     score += 65;
     hiddenRisks.push('Explicit control relaxation or unencrypted data exposure pattern found in narrative.');
   }
-  if (/(wire|payment|remittance|settlement|跨境|支付|匯款|汇款)/.test(text) && !/(ofac|sanction|edd|制裁)/.test(text)) {
+  if (/(?:\bwire\b|\bpayment\b|\bremittance\b|\bsettlement\b|跨境|支付|匯款|汇款)/.test(text) && !/(?:\bofac\b|\bsanction|\bedd\b|制裁)/.test(text)) {
     score += 24;
     hiddenRisks.push('Payment rail modification lacks explicit pre-settlement sanctions screening assurance.');
   }
-  if (/(model|scoring|ai|llm|模型|評分|评分)/.test(text) && !/(backtest|shadow|oot|回測|回测|影子)/.test(text)) {
+  if (/(?:\bmodel\b|\bscoring\b|\bai\b|\bllm\b|模型|評分|评分)/.test(text) && !/(?:\bbacktest\b|\bshadow\b|\boot\b|回測|回测|影子)/.test(text)) {
     score += 26;
     hiddenRisks.push('Algorithmic/AI risk parameter change lacks out-of-time backtesting metrics.');
   }

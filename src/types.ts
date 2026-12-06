@@ -225,6 +225,7 @@ export interface LedgerIntegrityResult {
   totalRecords: number;
   brokenIndex: number | null;
   latestHash: string;
+  merkleRoot: string;
 }
 
 export interface DriftItem {
@@ -290,4 +291,71 @@ export interface LiveGuardrailResult {
   safeOutputText: string;
   riskTier: 'LOW' | 'MEDIUM' | 'CRITICAL';
   latencyMs: number;
+}
+
+export type A2AAgentRole =
+  | 'PII_FIREWALL'
+  | 'SYMBOLIC_ENGINE'
+  | 'NEURAL_AUDITOR'
+  | 'DEVILS_ADVOCATE'
+  | 'GOVERNANCE_ARBITER';
+
+export interface A2AMessage {
+  id: string;
+  step: number;
+  from: A2AAgentRole;
+  to: A2AAgentRole;
+  fromLabel: string;
+  toLabel: string;
+  intent: 'SANITIZE' | 'ASSERT' | 'CHALLENGE' | 'REBUT' | 'ARBITRATE';
+  stance: 'PASS' | 'CHALLENGE' | 'ALERT' | 'SEALED';
+  confidence: number;
+  payloadHash: string;
+  summary: string;
+  citations: string[];
+  latencyMs: number;
+}
+
+export interface UncertaintyCalibration {
+  divergenceEntropy: number;
+  confidencePercent: number;
+  riskInterval: [number, number];
+  abstentionTriggered: boolean;
+  stpEligible: boolean;
+  calibrationNote: string;
+}
+
+export interface RegKgClause {
+  id: string;
+  clauseRef: string;
+  authority: 'HKMA' | 'SFC' | 'PCPD / CAC' | 'FATF' | 'BCBS / Fed';
+  controlId: string;
+  title: string;
+  summary: string;
+  keywords: string[];
+}
+
+export interface RegKgQueryResponse {
+  question: string;
+  answerSummary: string;
+  confidence: number;
+  matchedClauses: Array<RegKgClause & { score: number }>;
+  linkedControls: string[];
+  recommendedGateAction: string;
+}
+
+export interface McpToolDefinition {
+  name: string;
+  title: string;
+  description: string;
+  defaultArgs: Record<string, unknown>;
+}
+
+export interface McpInvocationResponse {
+  jsonrpc: '2.0';
+  id: string;
+  tool: string;
+  latencyMs: number;
+  ok: boolean;
+  result: unknown;
 }

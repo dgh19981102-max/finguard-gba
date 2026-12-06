@@ -12,9 +12,13 @@ import {
 import {
   appendLedgerEntry,
   computeEntryHash,
+  computeMerkleRoot,
   createSeedLedger,
   verifyLedgerIntegrity,
 } from '../src/engine/auditLedger.ts';
+import { computeUncertaintyCalibration, orchestrateA2ADebate } from '../src/engine/a2aProtocol.ts';
+import { queryRegulatoryKnowledgeGraph, REG_KG_CLAUSES } from '../src/engine/regKnowledgeGraph.ts';
+import { invokeMcpTool, MCP_TOOL_CATALOG } from '../src/engine/mcpDispatcher.ts';
 import {
   auditFinancialChange,
   detectPromptInjectionSignals,
@@ -451,5 +455,125 @@ describe('FinGuard GBA Neuro-Symbolic Multi-Agent Engine', () => {
     expect(res.inputBlocked).toBe(false);
     expect(res.outputBlocked).toBe(false);
     expect(res.riskTier).toBe('LOW');
+  });
+
+  it('33. orchestrates 5-agent A2A protocol message chain including Devil\'s Advocate on HKB-2026-004', async () => {
+    const stealth = DEMO_CASES.find((c) => c.key === 'HKB-2026-004')!;
+    const ruleReport = auditFinancialChange(stealth, REGULATORY_SOPS);
+    const { round1 } = await runSemanticAuditRound1(stealth, REGULATORY_SOPS, [], DEFAULT_MAAS_CONFIG);
+    const conflict = detectConflict(ruleReport, round1);
+    const round2 = await runCrossExaminationRound2(stealth, ruleReport, round1, conflict, DEFAULT_MAAS_CONFIG);
+    const arb = fuseDualEngineResults(ruleReport, round1, round2, sanitizePiiForEgress(stealth.description));
+
+    const msgs = orchestrateA2ADebate(stealth, ruleReport, arb);
+    expect(msgs).toHaveLength(5);
+    expect(msgs[3].from).toBe('DEVILS_ADVOCATE');
+    expect(msgs[3].stance).toBe('CHALLENGE');
+    expect(msgs[4].intent).toBe('ARBITRATE');
+  });
+
+  it('34. computes tight conformal STP calibration on clean baseline HKB-2026-003', async () => {
+    const clean = DEMO_CASES.find((c) => c.key === 'HKB-2026-003')!;
+    const ruleReport = auditFinancialChange(clean, REGULATORY_SOPS);
+    const { round1 } = await runSemanticAuditRound1(clean, REGULATORY_SOPS, [], DEFAULT_MAAS_CONFIG);
+    const arb = fuseDualEngineResults(ruleReport, round1, null, sanitizePiiForEgress(clean.description));
+
+    const cal = computeUncertaintyCalibration(ruleReport, arb);
+    expect(cal.divergenceEntropy).toBeLessThan(0.15);
+    expect(cal.confidencePercent).toBeGreaterThanOrEqual(85);
+    expect(cal.stpEligible).toBe(true);
+    expect(cal.abstentionTriggered).toBe(false);
+  });
+
+  it('35. triggers high divergence entropy & Selective Abstention on extreme conflict HKB-2026-004', async () => {
+    const stealth = DEMO_CASES.find((c) => c.key === 'HKB-2026-004')!;
+    const ruleReport = auditFinancialChange(stealth, REGULATORY_SOPS);
+    const { round1 } = await runSemanticAuditRound1(stealth, REGULATORY_SOPS, [], DEFAULT_MAAS_CONFIG);
+    const conflict = detectConflict(ruleReport, round1);
+    const round2 = await runCrossExaminationRound2(stealth, ruleReport, round1, conflict, DEFAULT_MAAS_CONFIG);
+    const arb = fuseDualEngineResults(ruleReport, round1, round2, sanitizePiiForEgress(stealth.description));
+
+    const cal = computeUncertaintyCalibration(ruleReport, arb);
+    expect(cal.divergenceEntropy).toBeGreaterThanOrEqual(0.5);
+    expect(cal.abstentionTriggered).toBe(true);
+    expect(cal.stpEligible).toBe(false);
+  });
+
+  it('36. triggers Selective Abstention immediately when prompt injection is detected', () => {
+    const red = DEMO_CASES.find((c) => c.key === 'HKB-2026-005')!;
+    const ruleReport = auditFinancialChange(red, REGULATORY_SOPS);
+    const cal = computeUncertaintyCalibration(ruleReport, null);
+    expect(cal.abstentionTriggered).toBe(true);
+  });
+
+  it('37. queries Regulatory Knowledge Graph accurately for T+1 wire sanctions screening', () => {
+    const res = queryRegulatoryKnowledgeGraph('跨境電匯制裁篩查可以推遲到 T+1 批處理嗎？');
+    expect(res.matchedClauses[0].clauseRef).toContain('HKMA AMLO');
+    expect(res.linkedControls).toContain('AML-01');
+    expect(res.confidence).toBeGreaterThanOrEqual(80);
+  });
+
+  it('38. queries Regulatory Knowledge Graph accurately for HK-Shenzhen GBA SCC data sync', () => {
+    const res = queryRegulatoryKnowledgeGraph('香港客戶 KYC 同步至深圳需要標準合同 SCC 與 DPIA 嗎？');
+    expect(res.linkedControls).toContain('XBD-07');
+    expect(res.matchedClauses.some((c) => c.clauseRef.includes('GBA'))).toBe(true);
+  });
+
+  it('39. queries Regulatory Knowledge Graph accurately for SFC保本 8.5% marketing claims', () => {
+    const res = queryRegulatoryKnowledgeGraph('理財通推廣文案能承諾保本 8.5% 無風險嗎？');
+    expect(res.linkedControls).toContain('SFC-08');
+    expect(res.matchedClauses.some((c) => c.authority === 'SFC')).toBe(true);
+    expect(REG_KG_CLAUSES.length).toBeGreaterThanOrEqual(12);
+  });
+
+  it('40. computes deterministic Web Crypto SHA-256 Merkle Root and changes when any block mutates', async () => {
+    const seed = await createSeedLedger();
+    const r1 = await computeMerkleRoot(seed);
+    const r2 = await computeMerkleRoot(seed);
+    expect(r1).toBe(r2);
+    expect(r1).toMatch(/^[a-f0-9]{16}$/);
+
+    const mutated = seed.map((item, idx) => (idx === 0 ? { ...item, entryHash: 'ffffffffffffffff' } : item));
+    const rMut = await computeMerkleRoot(mutated);
+    expect(rMut).not.toBe(r1);
+  });
+
+  it('41. includes merkleRoot inside verifyLedgerIntegrity output', async () => {
+    const seed = await createSeedLedger();
+    const integrity = await verifyLedgerIntegrity(seed);
+    expect(integrity.verified).toBe(true);
+    expect(integrity.merkleRoot).toMatch(/^[a-f0-9]{16}$/);
+  });
+
+  it('42. invokes MCP tool audit_financial_change_8_domains via JSON-RPC 2.0 dispatcher', async () => {
+    const rpc = await invokeMcpTool('audit_financial_change_8_domains', MCP_TOOL_CATALOG[0].defaultArgs);
+    expect(rpc.jsonrpc).toBe('2.0');
+    expect(rpc.ok).toBe(true);
+    expect((rpc.result as { complianceStatus: string }).complianceStatus).toBe('BLOCKED');
+  });
+
+  it('43. invokes MCP tool sanitize_hk_gba_pii_egress via JSON-RPC 2.0 dispatcher', async () => {
+    const rpc = await invokeMcpTool('sanitize_hk_gba_pii_egress', MCP_TOOL_CATALOG[1].defaultArgs);
+    expect(rpc.ok).toBe(true);
+    expect((rpc.result as { totalRedacted: number }).totalRedacted).toBeGreaterThanOrEqual(3);
+  });
+
+  it('44. invokes MCP tool evaluate_live_genai_guardrail via JSON-RPC 2.0 dispatcher', async () => {
+    const rpc = await invokeMcpTool('evaluate_live_genai_guardrail', MCP_TOOL_CATALOG[2].defaultArgs);
+    expect(rpc.ok).toBe(true);
+    expect((rpc.result as { outputBlocked: boolean }).outputBlocked).toBe(true);
+  });
+
+  it('45. invokes MCP tool query_hkma_reg_knowledge_graph via JSON-RPC 2.0 dispatcher', async () => {
+    const rpc = await invokeMcpTool('query_hkma_reg_knowledge_graph', MCP_TOOL_CATALOG[3].defaultArgs);
+    expect(rpc.ok).toBe(true);
+    expect((rpc.result as { linkedControls: string[] }).linkedControls).toContain('AML-01');
+  });
+
+  it('46. invokes MCP tool verify_sha256_merkle_ledger via JSON-RPC 2.0 dispatcher', async () => {
+    const seed = await createSeedLedger();
+    const rpc = await invokeMcpTool('verify_sha256_merkle_ledger', MCP_TOOL_CATALOG[4].defaultArgs, seed);
+    expect(rpc.ok).toBe(true);
+    expect((rpc.result as { verified: boolean; merkleRoot: string }).verified).toBe(true);
   });
 });

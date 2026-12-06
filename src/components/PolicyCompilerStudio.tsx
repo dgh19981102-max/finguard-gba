@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { BookOpenCheck, CheckCircle, Code2, Sparkles, TrendingUp, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { BookOpenCheck, CheckCircle, Code2, Network, Search, Sparkles, TrendingUp, Trash2 } from 'lucide-react';
 import type {
   ChangeRequestInput,
   CompiledSopResponse,
@@ -12,7 +12,14 @@ import type {
 } from '../types.ts';
 import { simulatePolicyDrift } from '../engine/complianceEngine.ts';
 import { compileSopToRules } from '../engine/maasClient.ts';
+import { queryRegulatoryKnowledgeGraph, REG_KG_AUTHORITY_MAP } from '../engine/regKnowledgeGraph.ts';
 import { t, verdictBadgeStyle } from '../i18n.ts';
+
+const QUICK_KG_QUESTIONS = [
+  '跨境電匯制裁名單篩查可以延後到 T+1 批處理嗎？',
+  '把香港客戶 KYC 或授信資料同步到深圳需要辦什麼？',
+  '理財通推廣文案或 AI 投顧能寫「保本 8.5% 無風險」嗎？',
+];
 
 interface PolicyCompilerStudioProps {
   locale: Locale;
@@ -43,6 +50,8 @@ export const PolicyCompilerStudio: React.FC<PolicyCompilerStudioProps> = ({
   const [compiled, setCompiled] = useState<CompiledSopResponse | null>(null);
   const [driftResult, setDriftResult] = useState<DriftSimulationResult | null>(null);
   const [publishedBanner, setPublishedBanner] = useState('');
+  const [kgQuestion, setKgQuestion] = useState(QUICK_KG_QUESTIONS[0]);
+  const kgResult = useMemo(() => queryRegulatoryKnowledgeGraph(kgQuestion, 3), [kgQuestion]);
 
   const handleSelectSop = (id: string) => {
     setSelectedSopId(id);
@@ -91,6 +100,115 @@ export const PolicyCompilerStudio: React.FC<PolicyCompilerStudioProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* v3.0 Regulatory Knowledge Graph & Clause-Cited Q&A (Addresses Cyberport Scenario 6) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-navy-900 flex items-center gap-2">
+              <Network className="w-4 h-4 text-gold-500" />
+              香港 / 大灣區金融監管知識圖譜與帶條款溯源問答 (RegKG Q&amp;A · 對應數碼港金融場景 6)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              精準索引 HKMA、SFC、PCPD/CAC 大灣區標準合同、FATF 與 Fed SR 11-7 十二組核心條款，問答直給法條出處與聯動門禁規則。
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            置信度 {kgResult.confidence}% · 零幻覺檢索
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Interactive Authority -> Control Graph */}
+          <div className="lg:col-span-5 bg-slate-950 rounded-xl p-4 text-white space-y-2.5 border border-slate-800">
+            <div className="text-[11px] font-bold text-gold-500 uppercase tracking-wider">
+              RegKG Authority ↔ 8-Domain Mapping
+            </div>
+            <div className="space-y-2">
+              {REG_KG_AUTHORITY_MAP.map((item) => {
+                const active = item.controls.some((c) => kgResult.linkedControls.includes(c));
+                return (
+                  <div
+                    key={item.authority}
+                    className={`rounded-lg p-2.5 border text-xs flex items-center justify-between gap-2 transition ${
+                      active
+                        ? 'bg-navy-800 border-gold-500 shadow-sm'
+                        : 'bg-navy-950/60 border-navy-800 opacity-75'
+                    }`}
+                  >
+                    <span className="font-bold text-white">{item.label}</span>
+                    <div className="flex flex-wrap gap-1">
+                      {item.controls.map((ctrl) => (
+                        <span
+                          key={ctrl}
+                          className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+                            kgResult.linkedControls.includes(ctrl)
+                              ? 'bg-gold-500 text-navy-950'
+                              : 'bg-navy-900 text-slate-300'
+                          }`}
+                        >
+                          {ctrl}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Natural Language Q&A Panel */}
+          <div className="lg:col-span-7 space-y-3">
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_KG_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  onClick={() => setKgQuestion(q)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                    kgQuestion === q
+                      ? 'bg-navy-900 text-white border-navy-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
+              <input
+                value={kgQuestion}
+                onChange={(e) => setKgQuestion(e.target.value)}
+                placeholder="輸入自然語言合規問題（例如：信貸評分卡模型上線前需要什麼回測？）..."
+                className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-navy-800"
+              />
+            </div>
+
+            <div className="rounded-xl bg-blue-50/70 border border-blue-200 p-3.5 text-xs text-slate-800 space-y-1.5">
+              <div className="font-bold text-navy-900">{kgResult.answerSummary}</div>
+              <div className="text-[11px] text-blue-900 font-semibold">{kgResult.recommendedGateAction}</div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2">
+              {kgResult.matchedClauses.map((cl) => (
+                <div key={cl.id} className="border border-slate-200 rounded-xl p-2.5 text-xs flex items-start justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-navy-900">
+                      <span className="font-mono text-gold-600 mr-1.5">[{cl.clauseRef}]</span>
+                      {cl.title}
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">{cl.summary}</div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-navy-900 text-white font-mono text-[10px] font-bold shrink-0">
+                    {cl.controlId}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Left SOP Selector */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">

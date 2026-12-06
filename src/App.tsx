@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowRightLeft,
@@ -37,11 +37,22 @@ import {
 } from './engine/auditLedger.ts';
 import { LOCALE_LABELS, t } from './i18n.ts';
 import { ExecutiveHub } from './components/ExecutiveHub.tsx';
-import { DualEngineCockpit } from './components/DualEngineCockpit.tsx';
-import { PolicyCompilerStudio } from './components/PolicyCompilerStudio.tsx';
-import { LedgerView } from './components/LedgerView.tsx';
-import { IntegrationsView } from './components/IntegrationsView.tsx';
-import { LiveGuardrailView } from './components/LiveGuardrailView.tsx';
+
+const DualEngineCockpit = lazy(() =>
+  import('./components/DualEngineCockpit.tsx').then((m) => ({ default: m.DualEngineCockpit }))
+);
+const PolicyCompilerStudio = lazy(() =>
+  import('./components/PolicyCompilerStudio.tsx').then((m) => ({ default: m.PolicyCompilerStudio }))
+);
+const LedgerView = lazy(() =>
+  import('./components/LedgerView.tsx').then((m) => ({ default: m.LedgerView }))
+);
+const IntegrationsView = lazy(() =>
+  import('./components/IntegrationsView.tsx').then((m) => ({ default: m.IntegrationsView }))
+);
+const LiveGuardrailView = lazy(() =>
+  import('./components/LiveGuardrailView.tsx').then((m) => ({ default: m.LiveGuardrailView }))
+);
 
 type NavTab = 'hub' | 'cockpit' | 'policy' | 'guardrail' | 'ledger' | 'integrate';
 
@@ -63,6 +74,7 @@ export function App() {
     totalRecords: 0,
     brokenIndex: null,
     latestHash: 'GENESIS',
+    merkleRoot: 'GENESIS_MERKLE',
   });
 
   // Deterministic 8-domain audit computed live whenever cases, strictness profile, or compiled rules change
@@ -304,72 +316,85 @@ export function App() {
 
         {/* Dynamic Page Content */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
-          {activeNav === 'hub' && (
-            <ExecutiveHub
-              locale={locale}
-              cases={cases}
-              reportsByKey={reportsByKey}
-              arbitrationsByKey={arbitrationsByKey}
-              policyProfile={policyProfile}
-              onChangeProfile={setPolicyProfile}
-              ledgerIntegrity={ledgerIntegrity}
-              onSelectCase={(key) => {
-                setSelectedKey(key);
-                setActiveNav('cockpit');
-              }}
-              onRunAllDual={handleRunAllDual}
-              isBatchRunning={isBatchRunning}
-              onAddCase={(newCase) => setCases((prev) => [newCase, ...prev])}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm font-semibold text-slate-500">
+                Loading FinGuard GBA Workspace...
+              </div>
+            }
+          >
+            {activeNav === 'hub' && (
+              <ExecutiveHub
+                locale={locale}
+                cases={cases}
+                reportsByKey={reportsByKey}
+                arbitrationsByKey={arbitrationsByKey}
+                policyProfile={policyProfile}
+                onChangeProfile={setPolicyProfile}
+                ledgerIntegrity={ledgerIntegrity}
+                onSelectCase={(key) => {
+                  setSelectedKey(key);
+                  setActiveNav('cockpit');
+                }}
+                onRunAllDual={handleRunAllDual}
+                isBatchRunning={isBatchRunning}
+                onAddCase={(newCase) => setCases((prev) => [newCase, ...prev])}
+              />
+            )}
 
-          {activeNav === 'cockpit' && (
-            <DualEngineCockpit
-              locale={locale}
-              cases={cases}
-              selectedKey={selectedKey}
-              onSelectKey={setSelectedKey}
-              reportsByKey={reportsByKey}
-              arbitrationsByKey={arbitrationsByKey}
-              customRules={customRules}
-              sopDocs={REGULATORY_SOPS}
-              policyProfile={policyProfile}
-              ledgerEntries={ledgerEntries}
-              isRunningAudit={isRunningAudit}
-              onRunDualAudit={handleRunSingleDualAudit}
-              onApplyRemediation={handleApplyRemediation}
-              onRecordDecision={handleRecordDecision}
-            />
-          )}
+            {activeNav === 'cockpit' && (
+              <DualEngineCockpit
+                locale={locale}
+                cases={cases}
+                selectedKey={selectedKey}
+                onSelectKey={setSelectedKey}
+                reportsByKey={reportsByKey}
+                arbitrationsByKey={arbitrationsByKey}
+                customRules={customRules}
+                sopDocs={REGULATORY_SOPS}
+                policyProfile={policyProfile}
+                ledgerEntries={ledgerEntries}
+                isRunningAudit={isRunningAudit}
+                onRunDualAudit={handleRunSingleDualAudit}
+                onApplyRemediation={handleApplyRemediation}
+                onRecordDecision={handleRecordDecision}
+              />
+            )}
 
-          {activeNav === 'policy' && (
-            <PolicyCompilerStudio
-              locale={locale}
-              sopDocs={REGULATORY_SOPS}
-              cases={cases}
-              customRules={customRules}
-              policyProfile={policyProfile}
-              maasConfig={maasConfig}
-              onPublishRules={(newRules) => setCustomRules((prev) => [...newRules, ...prev])}
-              onDeleteRule={(id) => setCustomRules((prev) => prev.filter((r) => r.id !== id))}
-            />
-          )}
+            {activeNav === 'policy' && (
+              <PolicyCompilerStudio
+                locale={locale}
+                sopDocs={REGULATORY_SOPS}
+                cases={cases}
+                customRules={customRules}
+                policyProfile={policyProfile}
+                maasConfig={maasConfig}
+                onPublishRules={(newRules) => setCustomRules((prev) => [...newRules, ...prev])}
+                onDeleteRule={(id) => setCustomRules((prev) => prev.filter((r) => r.id !== id))}
+              />
+            )}
 
-          {activeNav === 'guardrail' && <LiveGuardrailView locale={locale} />}
+            {activeNav === 'guardrail' && <LiveGuardrailView locale={locale} />}
 
-          {activeNav === 'ledger' && (
-            <LedgerView
-              locale={locale}
-              entries={ledgerEntries}
-              integrity={ledgerIntegrity}
-              onSimulateTamper={handleSimulateTamper}
-              onRestoreLedger={handleRestoreLedger}
-            />
-          )}
+            {activeNav === 'ledger' && (
+              <LedgerView
+                locale={locale}
+                entries={ledgerEntries}
+                integrity={ledgerIntegrity}
+                onSimulateTamper={handleSimulateTamper}
+                onRestoreLedger={handleRestoreLedger}
+              />
+            )}
 
-          {activeNav === 'integrate' && (
-            <IntegrationsView locale={locale} config={maasConfig} onChangeConfig={setMaasConfig} />
-          )}
+            {activeNav === 'integrate' && (
+              <IntegrationsView
+                locale={locale}
+                config={maasConfig}
+                ledgerEntries={ledgerEntries}
+                onChangeConfig={setMaasConfig}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
     </div>
