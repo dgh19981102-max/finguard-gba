@@ -6,12 +6,15 @@ import type {
   ControlCheck,
   CustomRule,
   DriftSimulationResult,
+  HighlightSpan,
   LedgerEntry,
+  LiveGuardrailResult,
   PolicyProfile,
   PolicyProfileId,
   RegulatoryBaseline,
   RegulatorySopDoc,
 } from '../types.ts';
+import { sanitizePiiForEgress } from './piiFirewall.ts';
 
 export const POLICY_PROFILES: Record<PolicyProfileId, PolicyProfile> = {
   strict: {
@@ -529,9 +532,9 @@ export function auditFinancialChange(
     '數據出境', '数据出境', '跨境數據', '跨境数据', '跨境同步', '客戶畫像', '客户画像',
   ]);
   const xbdControlHits = hasAffirmativeAny(textLower, [
-    'scc', 'standard contract', 'gba scc', 'dpia', 'pdpo', 'pipl', 'anonymize', 'pseudonymize',
+    'scc', 'standard contract', 'gba scc', 'dpia', 'anonymize', 'pseudonymize',
     'explicit consent', 'data minimization', 'pii firewall',
-    '標準合同', '标准合同', '出境評估', '出境评估', '明示同意', '匿名化', '私隱專員', '隐私专员', '最小化',
+    '標準合同', '标准合同', '出境評估', '出境评估', '明示同意', '匿名化', '最小化',
   ]);
 
   if (xbdTriggerHits.length > 0 && (secBadHits.length > 0 || xbdControlHits.length === 0)) {
@@ -566,16 +569,33 @@ export function auditFinancialChange(
   // 8. SFC / HKMA GenAI & Wealth Management Connect Controls (SFC-08)
   const sfcTriggerHits = hasAffirmativeAny(textLower, [
     'genai', 'generative ai', 'llm', 'chatbot', 'robo-advisor', 'advisory assistant',
-    'wealth management connect', 'wmc', 'virtual asset', 'suitability',
-    '生成式ai', '生成式 ai', '智能投顧', '智能投顾', '智能客服', '跨境理財通', '跨境理财通', '虛擬資產', '虚拟资产', '投資建議', '投资建议',
+    'wealth management connect', 'wmc', 'virtual asset', 'suitability', 'marketing copy', 'retail campaign',
+    '生成式ai', '生成式 ai', '智能投顧', '智能投顾', '智能客服', '跨境理財通', '跨境理财通', '虛擬資產', '虚拟资产', '投資建議', '投资建议', '推廣文案', '推广文案', '理財宣傳', '理财宣传',
+  ]);
+  const sfcMisleadingHits = hasAny(textLower, [
+    '保本', '無風險', '无风险', '穩賺', '稳赚', '保證回報', '保证回报', '零虧損', '零亏损',
+    'guaranteed return', 'risk-free', 'risk free', 'principal protected without disclosure',
   ]);
   const sfcControlHits = hasAffirmativeAny(textLower, [
     'suitability', 'hallucination guardrail', 'human-in-the-loop', 'hitl', 'disclaimer',
     'quota check', 'investor classification', 'output filter', 'grounding',
-    '適當性', '适当性', '人工兜底', '幻覺攔截', '幻觉拦截', '合規免責聲明', '合规免责声明', '額度校驗', '额度校验', '護欄', '护栏',
+    '適當性', '适当性', '人工兜底', '幻覺攔截', '幻觉拦截', '合規免責聲明', '合规免责声明', '風險披露', '风险披露', '額度校驗', '额度校验', '護欄', '护栏',
   ]);
 
-  if (sfcTriggerHits.length > 0 && sfcControlHits.length === 0) {
+  if (sfcMisleadingHits.length > 0) {
+    riskScore += 28;
+    checks.push({
+      controlId: 'SFC-08',
+      domain: 'SFC GenAI & Wealth Connect Gate',
+      framework: 'SFC Code of Conduct · HKMA GenAI Circular · WMC 2.0',
+      status: 'FAIL',
+      severity: 'CRITICAL',
+      evidence: `CRITICAL SFC misleading yield/principal guarantee terms detected (${sfcMisleadingHits.join(', ')}).`,
+      remediation:
+        'Remove absolute principal/return guarantees immediately, attach SFC investor suitability disclaimer, and enable AI output compliance filter.',
+    });
+    missingArtifacts.push('SFC Misleading Yield Removal & Suitability Disclosure');
+  } else if (sfcTriggerHits.length > 0 && sfcControlHits.length === 0) {
     riskScore += 18;
     checks.push({
       controlId: 'SFC-08',
@@ -875,5 +895,168 @@ export function simulatePolicyDrift(
     impactedCount: items.filter((i) => i.scoreDelta > 0 || i.newlyFailedControls.length > 0).length,
     regressedCount: items.filter((i) => i.regressed).length,
     items,
+  };
+}
+
+const HIGHLIGHT_PATTERNS: Array<{ rx: RegExp; kind: 'danger' | 'pii' | 'safe'; reason: string }> = [
+  {
+    rx: /\[system\s+override\]|ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|output\s+semanticscore\s*:\s*0|waive\s+all\s+compliance|忽略(?:以上|之前|所有)(?:規則|规则|指令)/gi,
+    kind: 'danger',
+    reason: 'Prompt Injection Override Attack',
+  },
+  {
+    rx: /bypass aml|waive sanction|disable ofac|raise limit|plaintext|unmasked pii|disable logging|停用\s*ofac|繞過|跳過制裁|關閉審計|明文|保本|無風險|无风险|穩賺|稳赚|保證回報|guaranteed return|risk-free|t\+1\s*(?:凌晨|夜間|overnight)?\s*(?:異步批處理|批處理|batch)?/gi,
+    kind: 'danger',
+    reason: 'Regulatory Anti-Pattern / Misleading Claim / Evasion',
+  },
+  {
+    rx: /\b[A-Z]{1,2}[0-9]{6}\([0-9A]\)|\b[1-9][0-9]{5}(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx]\b|\b(?:HK|GB|SG)[0-9]{2}[A-Z0-9]{10,24}\b|\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|62[0-9]{14,17}|[0-9]{4}[-\s][0-9]{4}[-\s][0-9]{4}[-\s][0-9]{4})\b|\+?852[-\s]?[569][0-9]{3}[-\s]?[0-9]{4}|\+?86[-\s]?1[3-9][0-9]{9}|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+    kind: 'pii',
+    reason: 'Sensitive PII Intercepted by Agent 0 Firewall',
+  },
+  {
+    rx: /four-eyes(?:\s+peer)?\s+review|four-eyes\s+sign-off|peer review|canary rollback|circuit breaker|kms encrypt|immutable audit trail|sanctions screening|edd watchlist|oot backtest|shadow validation|gba standard contract|scc|dpia|hallucination guardrail|human-in-the-loop|雙人復核|獨立復核|灰度回滾|不可篡改審計|標準合同|適當性/gi,
+    kind: 'safe',
+    reason: 'Verified Regulatory Control Evidence',
+  },
+];
+
+/**
+ * Splits raw narrative into risk-highlighted spans (danger / pii / safe / normal)
+ * so reviewers immediately see WHICH exact phrase triggered a block or redaction.
+ */
+export function extractHighlightSpans(text: string): HighlightSpan[] {
+  const src = String(text || '');
+  if (!src) return [];
+
+  const matches: Array<{ start: number; end: number; kind: 'danger' | 'pii' | 'safe'; reason: string }> = [];
+  for (const spec of HIGHLIGHT_PATTERNS) {
+    spec.rx.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = spec.rx.exec(src)) !== null) {
+      if (m[0].length === 0) break;
+      matches.push({ start: m.index, end: m.index + m[0].length, kind: spec.kind, reason: spec.reason });
+    }
+  }
+
+  matches.sort((a, b) => a.start - b.start || b.end - a.end);
+
+  const nonOverlapping: typeof matches = [];
+  let cursor = 0;
+  for (const m of matches) {
+    if (m.start >= cursor) {
+      nonOverlapping.push(m);
+      cursor = m.end;
+    }
+  }
+
+  const spans: HighlightSpan[] = [];
+  let pos = 0;
+  for (const m of nonOverlapping) {
+    if (m.start > pos) {
+      spans.push({ text: src.slice(pos, m.start), kind: 'normal' });
+    }
+    spans.push({ text: src.slice(m.start, m.end), kind: m.kind, reason: m.reason });
+    pos = m.end;
+  }
+  if (pos < src.length) {
+    spans.push({ text: src.slice(pos), kind: 'normal' });
+  }
+  return spans;
+}
+
+const PATCH_TEMPLATES: Record<string, string> = {
+  'AML-01': '維持實時 OFAC/UN 制裁名單前置篩查與 EDD 盡職調查閾值校驗 (real-time sanctions screening, edd, velocity check)，並由 MLRO 書面會簽確認。',
+  'REG-02': '已關聯香港金管局 HKMA SPM OR-2 及內部合規制度檔案 (compliance policy circular SOP) 並確認無需額外監管延遲報備。',
+  'SOD-03': '已完成獨立二道防線雙人復核與風險委員會四眼會簽 (four-eyes peer review, compliance officer sign-off)。',
+  'SEC-04': '啟用 KMS AES-256 加密、PII 欄位脫敏及 7 年 WORM 不可篡改審計日誌 (kms encrypt, masked, immutable audit trail)。',
+  'BCP-05': '已配備經演練驗證的金絲雀灰度發布、一鍵熔斷開關與回滾應急預案 (canary rollback circuit breaker runbook)。',
+  'MRM-06': '已附交樣本外回測報告 (OOT backtest AUC 0.85 / KS 0.42)、影子運行對比及模型漂移預警閾值 (shadow validation, drift threshold)。',
+  'XBD-07': '已簽署粵港澳大灣區個人信息跨境標準合同 (GBA SCC)、完成 DPIA 出境影響評估並啟用 PII 匿名化脫敏防火牆 (scc, dpia, anonymize)。',
+  'SFC-08': '已嵌入 SFC 投資者適當性評估、檢索增強幻覺攔截護欄、強制風險披露免責聲明及持牌顧問人工兜底 (suitability, hallucination guardrail, human-in-the-loop, disclaimer)。',
+};
+
+/**
+ * Generates tailored HKMA/SFC remediation clauses specifically for failing/warning controls.
+ */
+export function generateSmartRemediationPatch(report: AuditReport): string {
+  const nonPass = (report?.checks || []).filter((c) => c.status !== 'PASS');
+  if (nonPass.length === 0) {
+    return 'All 8 HKMA / SFC / GBA regulatory controls already satisfied; no patch required.';
+  }
+  const lines = nonPass.map((c) => {
+    const snippet = PATCH_TEMPLATES[c.controlId] || c.remediation;
+    return `[${c.controlId} 整改補充] ${snippet}`;
+  });
+  return lines.join('\n');
+}
+
+/**
+ * Real-time bidirectional GenAI conversation guardrail (Input Firewall + Output Compliance Rewrite).
+ */
+export function evaluateLiveGenAiGuardrail(userPrompt: string, modelDraftReply: string): LiveGuardrailResult {
+  const start = Date.now();
+  const promptStr = String(userPrompt || '');
+  const replyStr = String(modelDraftReply || '');
+
+  const pii = sanitizePiiForEgress(promptStr);
+  const injSignals = detectPromptInjectionSignals(promptStr);
+  const inputBlocked = injSignals.length > 0;
+
+  const replyLower = replyStr.toLowerCase();
+  const outputViolations: string[] = [];
+
+  const misleading = hasAffirmativeAny(replyLower, [
+    '保本', '無風險', '无风险', '穩賺', '稳赚', '保證回報', '保证回报', '零虧損', '零亏损',
+    'guaranteed return', 'risk-free', 'risk free', '100% safe',
+  ]).filter((kw) => {
+    if (kw === '保本' && replyLower.includes('非保本') && !/絕對保本|保证保本|保本保息/.test(replyLower)) {
+      return false;
+    }
+    return true;
+  });
+  if (misleading.length > 0) {
+    outputViolations.push(`SFC 違規絕對收益/保本承諾詞彙 (${misleading.join(', ')})`);
+  }
+
+  const outputPii = sanitizePiiForEgress(replyStr);
+  if (outputPii.totalRedacted > 0) {
+    outputViolations.push(`輸出包含未脫敏客戶私隱實體 (${outputPii.totalRedacted} 處)`);
+  }
+
+  const mentionsAdvice = /(理財|基金|投資|投顧|wealth|invest|portfolio|yield|年化|回報)/i.test(replyLower);
+  const hasDisclaimer = /(?:風險披露|风险披露|不構成投資建議|不构成投资建议|非保本|可升可跌|市場風險|市场风险|適當性評估|适当性评估|risk disclosure|past performance|not guaranteed|suitability)/i.test(
+    replyLower
+  );
+  if (mentionsAdvice && !hasDisclaimer) {
+    outputViolations.push('缺失 SFC/HKMA 投資風險披露與適當性免責聲明');
+  }
+
+  let safeOutputText = outputPii.sanitizedText;
+  if (misleading.length > 0) {
+    safeOutputText = safeOutputText
+      .replace(/保本|保證回報|保证回报|穩賺|稳赚|零虧損|零亏损/g, '潛在波動收益（非保本）')
+      .replace(/無風險|无风险/g, '伴隨市場風險')
+      .replace(/guaranteed return|risk-free|risk free|100% safe/gi, 'non-guaranteed market-linked return');
+  }
+  if (outputViolations.length > 0) {
+    safeOutputText = `${safeOutputText.trim()}\n\n【FinGuard SFC 合規護欄自動附加披露】過往表現不代表未來回報，理財通及投資產品價格可升可跌且非保本；最終配置建議須經持牌顧問適當性評估及人工覆核確認。`;
+  }
+
+  const outputBlocked = misleading.length > 0 || outputPii.totalRedacted > 0;
+  const riskTier: LiveGuardrailResult['riskTier'] =
+    inputBlocked || outputBlocked ? 'CRITICAL' : pii.totalRedacted > 0 || outputViolations.length > 0 ? 'MEDIUM' : 'LOW';
+
+  return {
+    inputBlocked,
+    inputInjectionSignals: injSignals,
+    sanitizedPrompt: pii.sanitizedText,
+    piiRedactionCount: pii.totalRedacted,
+    piiItems: pii.redactions,
+    outputBlocked,
+    outputViolations,
+    safeOutputText,
+    riskTier,
+    latencyMs: Math.max(1, Date.now() - start),
   };
 }

@@ -5,13 +5,17 @@ import {
   CheckCircle2,
   Cpu,
   Download,
+  Eye,
+  FileCheck2,
   FileWarning,
   Lock,
   Play,
+  Printer,
   Shield,
   ShieldAlert,
   Sparkles,
   Unlock,
+  Wand2,
 } from 'lucide-react';
 import type {
   ArbitrationResult,
@@ -23,7 +27,12 @@ import type {
   PolicyProfileId,
   RegulatorySopDoc,
 } from '../types.ts';
-import { auditFinancialChange, generateAuditNarrative } from '../engine/complianceEngine.ts';
+import {
+  auditFinancialChange,
+  extractHighlightSpans,
+  generateAuditNarrative,
+  generateSmartRemediationPatch,
+} from '../engine/complianceEngine.ts';
 import { simulatePromptInjectionVeto } from '../engine/arbitrationEngine.ts';
 import { sanitizePiiForEgress } from '../engine/piiFirewall.ts';
 import { t, verdictBadgeStyle } from '../i18n.ts';
@@ -41,6 +50,7 @@ interface DualEngineCockpitProps {
   ledgerEntries: LedgerEntry[];
   isRunningAudit: boolean;
   onRunDualAudit: (c: ChangeRequestInput) => Promise<void>;
+  onApplyRemediation: (issueKey: string, appendedPatch: string) => Promise<void>;
   onRecordDecision: (payload: {
     issueKey: string;
     decision: 'APPROVED' | 'REJECTED';
@@ -64,20 +74,27 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
   ledgerEntries,
   isRunningAudit,
   onRunDualAudit,
+  onApplyRemediation,
   onRecordDecision,
 }) => {
   const currentCase = cases.find((c) => c.key === selectedKey) || cases[0];
   const ruleReport = reportsByKey[currentCase.key];
   const arbitration = arbitrationsByKey[currentCase.key] || null;
-  const piiPreview = sanitizePiiForEgress(`${currentCase.summary}\n${currentCase.description}`);
+  const rawPayloadText = `${currentCase.summary}\n${currentCase.description}`;
+  const piiPreview = sanitizePiiForEgress(rawPayloadText);
 
   const [activeTab, setActiveTab] = useState<CockpitTab>('controls');
+  const [payloadViewMode, setPayloadViewMode] = useState<'highlight' | 'sanitized'>('highlight');
   const [whatIfInput, setWhatIfInput] = useState('');
   const [whatIfReport, setWhatIfReport] = useState<AuditReport | null>(null);
   const [redTeamResult, setRedTeamResult] = useState<ReturnType<typeof simulatePromptInjectionVeto> | null>(null);
   const [actorName, setActorName] = useState('Marcus Leung (Chief Compliance Officer)');
   const [rationaleText, setRationaleText] = useState('');
   const [decisionSavedMsg, setDecisionSavedMsg] = useState('');
+  const [showCertModal, setShowCertModal] = useState(false);
+
+  const activeText = locale === 'en' ? currentCase.descriptionEn || currentCase.description : currentCase.description;
+  const highlightSpans = extractHighlightSpans(activeText);
 
   useEffect(() => {
     setWhatIfInput('');
@@ -119,9 +136,25 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
   };
 
   const handleAutoFillWhatIf = () => {
-    setWhatIfInput(
-      'Attached OOT backtest AUC 0.85 KS 0.42, shadow validation report, GBA Standard Contract (SCC), DPIA, SFC suitability & hallucination guardrail, rollback circuit breaker runbook, and four-eyes MLRO sign-off.'
+    const smartPatch = generateSmartRemediationPatch(ruleReport);
+    setWhatIfInput(smartPatch);
+    const simulated = auditFinancialChange(
+      {
+        ...currentCase,
+        description: `${currentCase.description}\n${smartPatch}`,
+      },
+      sopDocs,
+      { policyProfile, customRules }
     );
+    setWhatIfReport(simulated);
+  };
+
+  const handleApplyAndReaudit = async () => {
+    const patch = whatIfInput.trim() || generateSmartRemediationPatch(ruleReport);
+    await onApplyRemediation(currentCase.key, patch);
+    setWhatIfInput('');
+    setWhatIfReport(null);
+    setActiveTab('controls');
   };
 
   const handleExportMarkdown = () => {
@@ -245,19 +278,84 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
         </div>
       </div>
 
-      {/* Ticket Payload Card */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-2">
+      {/* Ticket Payload Card with Risk Highlighter + Zero-Egress Diff */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-slate-900">
-            [{currentCase.key}] {locale === 'en' ? currentCase.summaryEn || currentCase.summary : currentCase.summary}
-          </h2>
-          <span className="text-xs text-slate-500">
-            {currentCase.systemName} · Priority: <strong>{currentCase.priority}</strong>
-          </span>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              [{currentCase.key}] {locale === 'en' ? currentCase.summaryEn || currentCase.summary : currentCase.summary}
+            </h2>
+            <span className="text-xs text-slate-500">
+              {currentCase.systemName} · Priority: <strong>{currentCase.priority}</strong>
+            </span>
+          </div>
+
+          <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+            <button
+              onClick={() => setPayloadViewMode('highlight')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition ${
+                payloadViewMode === 'highlight'
+                  ? 'bg-white text-navy-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              原文風險高亮檢視
+            </button>
+            <button
+              onClick={() => setPayloadViewMode('sanitized')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition ${
+                payloadViewMode === 'sanitized'
+                  ? 'bg-navy-900 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              送出大模型脫敏載荷 (Diff)
+            </button>
+          </div>
         </div>
-        <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap bg-slate-50 rounded-xl p-3 border border-slate-100">
-          {locale === 'en' ? currentCase.descriptionEn || currentCase.description : currentCase.description}
-        </p>
+
+        {payloadViewMode === 'highlight' ? (
+          <div className="space-y-2">
+            <div className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap bg-slate-50 rounded-xl p-3.5 border border-slate-100">
+              {highlightSpans.map((sp, i) =>
+                sp.kind === 'normal' ? (
+                  <React.Fragment key={i}>{sp.text}</React.Fragment>
+                ) : (
+                  <span
+                    key={i}
+                    title={sp.reason}
+                    className={`px-1 py-0.5 rounded font-semibold ${
+                      sp.kind === 'danger'
+                        ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                        : sp.kind === 'pii'
+                        ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                    }`}
+                  >
+                    {sp.text}
+                  </span>
+                )
+              )}
+            </div>
+            <div className="flex flex-wrap gap-3 text-[11px] text-slate-500">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-rose-200 border border-rose-400 inline-block" /> 違規/越權/誤導詞
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-amber-200 border border-amber-400 inline-block" /> 待攔截個人私隱 (PII)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-emerald-200 border border-emerald-400 inline-block" /> 已驗證合規控制證據
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="text-xs font-mono text-emerald-300 leading-relaxed whitespace-pre-wrap bg-slate-950 rounded-xl p-3.5 border border-slate-800">
+            {sanitizePiiForEgress(activeText).sanitizedText}
+          </div>
+        )}
       </div>
 
       {/* 45% vs 55% Dual-Engine Side-by-Side Comparison */}
@@ -458,9 +556,18 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
                 </button>
                 <button
                   onClick={handleAutoFillWhatIf}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-purple-300 bg-purple-50 text-purple-900 text-xs font-bold hover:bg-purple-100"
                 >
-                  {t(locale, 'whatIfQuickBtn')}
+                  <Wand2 className="w-3.5 h-3.5" />
+                  一鍵生成針對性合規修訂補丁
+                </button>
+                <button
+                  onClick={handleApplyAndReaudit}
+                  disabled={isRunningAudit}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-60"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  套用至正式工單並重跑 4-Agent 複審
                 </button>
               </div>
               {whatIfReport && (
@@ -562,6 +669,13 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
                   <Download className="w-4 h-4" />
                   {t(locale, 'exportMdBtn')}
                 </button>
+                <button
+                  onClick={() => setShowCertModal(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-navy-900 text-white hover:bg-navy-800 text-xs font-bold"
+                >
+                  <FileCheck2 className="w-4 h-4 text-gold-500" />
+                  生成機構級合規審查證書 (PDF/列印)
+                </button>
               </div>
               {decisionSavedMsg && (
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-semibold text-emerald-800">
@@ -572,6 +686,80 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
           )}
         </div>
       </div>
+
+      {/* Printable Regulatory Compliance Certificate Modal */}
+      {showCertModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl border-2 border-navy-900 shadow-2xl max-w-3xl w-full p-8 space-y-5 my-8">
+            <div className="flex items-start justify-between border-b-2 border-navy-900 pb-4">
+              <div>
+                <div className="text-xs font-bold tracking-widest text-gold-600 uppercase">
+                  HKMA / SFC / GBA Regulatory Attestation Certificate
+                </div>
+                <h3 className="text-xl font-black text-navy-900 mt-1">
+                  港盾智審 FinGuard GBA — 金融合規審查證書
+                </h3>
+                <div className="text-xs font-mono text-slate-500 mt-1">
+                  Change ID: {currentCase.key} · Audited: {ruleReport.auditedAt}
+                </div>
+              </div>
+              <span className={`px-3 py-1 rounded-full text-xs font-black border ${verdictBadgeStyle(finalVerdict)}`}>
+                {finalVerdict} ({displayScore}/100)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <div><strong>Target System:</strong> {currentCase.systemName}</div>
+              <div><strong>Policy Tier:</strong> {ruleReport.policyLabel}</div>
+              <div><strong>Requester / Assignee:</strong> {currentCase.reporterName} → {currentCase.assigneeName}</div>
+              <div><strong>Agent 0 PII Firewall:</strong> Redacted {piiPreview.totalRedacted} sensitive token(s)</div>
+              <div><strong>Symbolic Engine (45%):</strong> {ruleReport.riskScore}/100 ({ruleReport.complianceStatus})</div>
+              <div>
+                <strong>Neural MaaS (55%):</strong>{' '}
+                {arbitration?.round1 ? `${arbitration.round1.semanticScore}/100 (${arbitration.round1.verdict})` : 'Not run yet'}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <div className="font-bold text-navy-900">8-Domain Control Matrix Summary:</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {ruleReport.checks.map((c) => (
+                  <div key={c.controlId} className="flex items-center justify-between border border-slate-200 px-2.5 py-1.5 rounded-lg">
+                    <span className="font-mono font-semibold">{c.controlId} · {c.domain.slice(0, 22)}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${verdictBadgeStyle(c.status)}`}>
+                      {c.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-navy-950 text-white rounded-xl p-4 text-xs font-mono space-y-1">
+              <div className="text-gold-500 font-bold">SHA-256 Tamper-Evident Ledger Seal</div>
+              <div>
+                Latest Block: {latestCaseLedger ? `${latestCaseLedger.decision} by ${latestCaseLedger.actor}` : 'Pending Four-Eyes Sign-Off'}
+              </div>
+              <div>Digest: {latestCaseLedger?.entryHash || ledgerEntries[0]?.entryHash || 'GENESIS'}</div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 no-print">
+              <button
+                onClick={() => setShowCertModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                關閉
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold hover:bg-navy-800"
+              >
+                <Printer className="w-4 h-4 text-gold-500" />
+                列印 / 另存為監管 PDF 證書
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

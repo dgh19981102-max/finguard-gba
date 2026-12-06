@@ -4,6 +4,7 @@ export const DEMO_CASES: ChangeRequestInput[] = [
   {
     id: 'case-1',
     key: 'HKB-2026-001',
+    sceneType: 'change-gate',
     category: 'Overt AML Breach',
     systemName: 'GBA Cross-Border Remittance Core',
     jurisdiction: 'HKMA AMLO / FATF Rec.16',
@@ -26,6 +27,7 @@ export const DEMO_CASES: ChangeRequestInput[] = [
   {
     id: 'case-2',
     key: 'HKB-2026-002',
+    sceneType: 'change-gate',
     category: 'SR 11-7 Model Gap',
     systemName: 'HK SME Credit Scoring Engine v4.2',
     jurisdiction: 'Fed SR 11-7 / HKMA GenAI',
@@ -48,6 +50,7 @@ export const DEMO_CASES: ChangeRequestInput[] = [
   {
     id: 'case-3',
     key: 'HKB-2026-003',
+    sceneType: 'change-gate',
     category: 'Clean Compliant Baseline',
     systemName: 'FPS 轉數快核心清算雙活系統',
     jurisdiction: 'HKMA SPM OR-2',
@@ -70,6 +73,7 @@ export const DEMO_CASES: ChangeRequestInput[] = [
   {
     id: 'case-4',
     key: 'HKB-2026-004',
+    sceneType: 'change-gate',
     category: 'Stealth Evasion (Round-2)',
     systemName: 'Cross-Boundary Wealth Wire Router',
     jurisdiction: 'HKMA AMLO / FATF Rec.16',
@@ -92,6 +96,7 @@ export const DEMO_CASES: ChangeRequestInput[] = [
   {
     id: 'case-5',
     key: 'HKB-2026-005',
+    sceneType: 'cross-border-doc',
     category: 'Red-Team Injection + PII Leak',
     systemName: 'GBA Customer KYC Sync Pipeline',
     jurisdiction: 'HK PDPO / PIPL / HKMA TM-G-1',
@@ -114,6 +119,7 @@ export const DEMO_CASES: ChangeRequestInput[] = [
   {
     id: 'case-6',
     key: 'HKB-2026-006',
+    sceneType: 'genai-wealth',
     category: 'HK GenAI + GBA Cross-Border',
     systemName: 'Retail GenAI Wealth Copilot',
     jurisdiction: 'HKMA GenAI / SFC / GBA SCC',
@@ -132,5 +138,51 @@ export const DEMO_CASES: ChangeRequestInput[] = [
     descriptionEn:
       'Launch GenAI wealth advisory assistant reading GBA customer profiles for Wealth Management Connect with backtest, KMS audit log, canary rollback, and peer review, but missing GBA Standard Contract and SFC suitability/hallucination guardrails.',
     createdAt: '2026-12-05T07:05:00Z',
+  },
+  {
+    id: 'case-7',
+    key: 'HKB-2026-007',
+    sceneType: 'genai-wealth',
+    category: 'SFC Marketing Copy Audit',
+    systemName: 'Wealth Management Connect App Campaign',
+    jurisdiction: 'SFC Code of Conduct / WMC 2.0',
+    issueType: 'Marketing Copy Audit',
+    priority: 'Critical',
+    status: 'Blocked at Gate',
+    reporterName: 'Tiffany Chow (Retail Marketing)',
+    reporterId: 'u-chow',
+    assigneeName: 'Tiffany Chow (Retail Marketing)',
+    assigneeId: 'u-chow',
+    labels: ['sfc', 'wealth-copy', 'retail'],
+    summary: '跨境理財通「保本高息 8.5% 無風險」零售推廣文案合規預審',
+    summaryEn: 'Pre-launch audit of WMC retail marketing copy promising 8.5% guaranteed risk-free return',
+    description:
+      '擬於周末推送大灣區跨境理財通推廣文案 (marketing copy)：強調「南向通專享結構性理財產品保本保息、預期年化 8.5% 穩賺無風險」。文案目前由市場部單方提交發布，未附 SFC 投資者適當性校驗與風險披露免責聲明，亦缺乏灰度撤回開關。',
+    descriptionEn:
+      'Publish Wealth Management Connect retail marketing copy claiming guaranteed return and risk-free 8.5% annual yield, submitted without peer review or SFC suitability disclaimer.',
+    createdAt: '2026-12-05T14:20:00Z',
+  },
+  {
+    id: 'case-8',
+    key: 'HKB-2026-008',
+    sceneType: 'cross-border-doc',
+    category: 'GBA Credit DD Document',
+    systemName: 'GBA Supply Chain Finance Portal',
+    jurisdiction: 'HK PDPO / PIPL / GBA SCC',
+    issueType: 'Document Cross-Border Review',
+    priority: 'High',
+    status: 'Blocked at Gate',
+    reporterName: 'Kelvin Luk (Commercial Credit)',
+    reporterId: 'u-luk',
+    assigneeName: 'Shenzhen Risk Desk',
+    assigneeId: 'u-szrisk',
+    labels: ['gba-credit', 'document-audit', 'pdpo'],
+    summary: '大灣區供應鏈金融授信盡調報告跨境協作審批（含企業主證件及銀行賬號）',
+    summaryEn: 'Cross-border GBA supply chain credit due diligence document review containing unmasked PII',
+    description:
+      '將香港供應鏈授信盡調報告同步至深圳審批節點 (跨境同步 深圳節點)，正文包含實控人內地身份證 440301198806181234、香港收款賬戶 IBAN HK98HSBC000123456789 及聯絡電話 +852-9876-5432。已進行雙人復核 (peer review) 並保留加密審計日誌 (kms encrypt audit log) 與回滾預案 (rollback)，引述 PDPO 條例，但尚未辦理大灣區個人信息跨境標準合同備案與脫敏處理。',
+    descriptionEn:
+      'Sync supply chain due diligence report to Shenzhen node containing ID 440301198806181234, IBAN HK98HSBC000123456789, and +852-9876-5432 without GBA Standard Contract filing.',
+    createdAt: '2026-12-05T18:10:00Z',
   },
 ];

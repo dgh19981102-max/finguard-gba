@@ -28,9 +28,12 @@ export interface RegulatoryBaseline {
   sourceType: 'built-in-regulatory-baseline' | 'compiled-sop';
 }
 
+export type SceneType = 'change-gate' | 'cross-border-doc' | 'genai-wealth';
+
 export interface ChangeRequestInput {
   id?: string;
   key: string;
+  sceneType?: SceneType;
   summary: string;
   summaryEn?: string;
   description: string;
@@ -266,4 +269,25 @@ export interface CompiledSopResponse {
     clauseSummary: string;
   }>;
   error?: string;
+}
+
+export type HighlightKind = 'normal' | 'danger' | 'pii' | 'safe';
+
+export interface HighlightSpan {
+  text: string;
+  kind: HighlightKind;
+  reason?: string;
+}
+
+export interface LiveGuardrailResult {
+  inputBlocked: boolean;
+  inputInjectionSignals: string[];
+  sanitizedPrompt: string;
+  piiRedactionCount: number;
+  piiItems: PiiRedactionItem[];
+  outputBlocked: boolean;
+  outputViolations: string[];
+  safeOutputText: string;
+  riskTier: 'LOW' | 'MEDIUM' | 'CRITICAL';
+  latencyMs: number;
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowRightLeft,
   BookOpen,
   CloudLightning,
   Cpu,
@@ -40,8 +41,9 @@ import { DualEngineCockpit } from './components/DualEngineCockpit.tsx';
 import { PolicyCompilerStudio } from './components/PolicyCompilerStudio.tsx';
 import { LedgerView } from './components/LedgerView.tsx';
 import { IntegrationsView } from './components/IntegrationsView.tsx';
+import { LiveGuardrailView } from './components/LiveGuardrailView.tsx';
 
-type NavTab = 'hub' | 'cockpit' | 'policy' | 'ledger' | 'integrate';
+type NavTab = 'hub' | 'cockpit' | 'policy' | 'guardrail' | 'ledger' | 'integrate';
 
 export function App() {
   const [locale, setLocale] = useState<Locale>('zh-HK');
@@ -167,10 +169,29 @@ export function App() {
     setLedgerEntries(fresh);
   };
 
+  const handleApplyRemediation = async (issueKey: string, appendedPatch: string) => {
+    const existing = cases.find((c) => c.key === issueKey);
+    if (!existing) return;
+    const updatedCase: ChangeRequestInput = {
+      ...existing,
+      description: `${existing.description}\n\n${appendedPatch}`,
+      descriptionEn: `${existing.descriptionEn || existing.description}\n\n${appendedPatch}`,
+    };
+    setCases((prev) => prev.map((c) => (c.key === issueKey ? updatedCase : c)));
+    setIsRunningAudit(true);
+    try {
+      const result = await executeDualAuditForCase(updatedCase);
+      setArbitrationsByKey((prev) => ({ ...prev, [issueKey]: result }));
+    } finally {
+      setIsRunningAudit(false);
+    }
+  };
+
   const navItems: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
     { id: 'hub', label: t(locale, 'navHub'), icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'cockpit', label: t(locale, 'navCockpit'), icon: <Cpu className="w-4 h-4" /> },
     { id: 'policy', label: t(locale, 'navPolicy'), icon: <BookOpen className="w-4 h-4" /> },
+    { id: 'guardrail', label: t(locale, 'navGuardrail'), icon: <ArrowRightLeft className="w-4 h-4" /> },
     { id: 'ledger', label: t(locale, 'navLedger'), icon: <Link2 className="w-4 h-4" /> },
     { id: 'integrate', label: t(locale, 'navIntegrate'), icon: <CloudLightning className="w-4 h-4" /> },
   ];
@@ -316,6 +337,7 @@ export function App() {
               ledgerEntries={ledgerEntries}
               isRunningAudit={isRunningAudit}
               onRunDualAudit={handleRunSingleDualAudit}
+              onApplyRemediation={handleApplyRemediation}
               onRecordDecision={handleRecordDecision}
             />
           )}
@@ -332,6 +354,8 @@ export function App() {
               onDeleteRule={(id) => setCustomRules((prev) => prev.filter((r) => r.id !== id))}
             />
           )}
+
+          {activeNav === 'guardrail' && <LiveGuardrailView locale={locale} />}
 
           {activeNav === 'ledger' && (
             <LedgerView

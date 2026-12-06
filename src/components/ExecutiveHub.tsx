@@ -21,6 +21,7 @@ import {
   Sliders,
   Sparkles,
   Lock,
+  Upload,
 } from 'lucide-react';
 import type {
   ArbitrationResult,
@@ -29,6 +30,7 @@ import type {
   LedgerIntegrityResult,
   Locale,
   PolicyProfileId,
+  SceneType,
 } from '../types.ts';
 import { POLICY_PROFILES } from '../engine/complianceEngine.ts';
 import { t, verdictBadgeStyle } from '../i18n.ts';
@@ -64,10 +66,33 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
   onAddCase,
 }) => {
   const [showNewModal, setShowNewModal] = useState(false);
+  const [sceneFilter, setSceneFilter] = useState<'all' | SceneType>('all');
+  const [newSceneType, setNewSceneType] = useState<SceneType>('change-gate');
   const [newTitle, setNewTitle] = useState('');
   const [newSystem, setNewSystem] = useState('HK Core Banking / Wealth API');
   const [newDesc, setNewDesc] = useState('');
   const [newPriority, setNewPriority] = useState('High');
+  const [uploadedFileName, setUploadedFileName] = useState('');
+
+  const filteredCases =
+    sceneFilter === 'all'
+      ? cases
+      : cases.filter((c) => (c.sceneType || 'change-gate') === sceneFilter);
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadedFileName(file.name);
+    if (!newTitle.trim()) {
+      setNewTitle(`[Document Audit] ${file.name.replace(/\.[^.]+$/, '')}`);
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '').slice(0, 6000);
+      setNewDesc(content);
+    };
+    reader.readAsText(file);
+  };
 
   const effectiveStatus = (key: string) => {
     const arb = arbitrationsByKey[key];
@@ -118,7 +143,8 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
     const created: ChangeRequestInput = {
       id: `custom-${Date.now()}`,
       key: `HKB-2026-${nextNum}`,
-      category: 'Custom Submission',
+      sceneType: newSceneType,
+      category: uploadedFileName ? `File: ${uploadedFileName}` : 'Custom Submission',
       systemName: newSystem.trim() || 'HK Financial System',
       jurisdiction: 'HKMA / SFC / GBA',
       issueType: 'Change Request',
@@ -312,15 +338,36 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
 
       {/* Queue Table */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-navy-800" />
-            {t(locale, 'caseQueueTitle')}
+            {t(locale, 'caseQueueTitle')} ({filteredCases.length})
           </h3>
-          <span className="text-xs text-slate-500">Click any financial change to launch Dual-Engine Cockpit</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['all', `全部場景 (${cases.length})`],
+                ['change-gate', '核心變更門禁'],
+                ['cross-border-doc', '跨境數據與合約'],
+                ['genai-wealth', 'GenAI 與財富文案'],
+              ] as const
+            ).map(([sid, slabel]) => (
+              <button
+                key={sid}
+                onClick={() => setSceneFilter(sid)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                  sceneFilter === sid
+                    ? 'bg-navy-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {slabel}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="divide-y divide-slate-100">
-          {cases.map((c) => {
+          {filteredCases.map((c) => {
             const report = reportsByKey[c.key];
             const arb = arbitrationsByKey[c.key];
             const verdict = effectiveStatus(c.key);
@@ -392,18 +439,50 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full p-6 space-y-4">
             <h3 className="text-lg font-bold text-slate-900">{t(locale, 'newChangeBtn')}</h3>
-            <form onSubmit={handleCreateSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Change Summary / 變更摘要
-                </label>
+            <div className="rounded-xl border border-dashed border-navy-700/40 bg-slate-50 p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-slate-600">
+                支援直接上傳 <strong>.txt / .md / .json / .csv</strong> 業務合約、營銷文案或變更規格書即時預審
+                {uploadedFileName && (
+                  <span className="ml-2 font-mono text-emerald-700 font-bold">✓ {uploadedFileName}</span>
+                )}
+              </div>
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-navy-900 cursor-pointer hover:bg-slate-100">
+                <Upload className="w-3.5 h-3.5" />
+                導入本地文檔
                 <input
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="e.g. Deploy GBA Wealth Connect GenAI assistant with HKMA suitability gate"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800"
-                  required
+                  type="file"
+                  accept=".txt,.md,.json,.csv"
+                  onChange={handleFileUpload}
+                  className="hidden"
                 />
+              </label>
+            </div>
+            <form onSubmit={handleCreateSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Change / Document Summary / 變更或文檔摘要
+                  </label>
+                  <input
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="e.g. Deploy GBA Wealth Connect GenAI assistant with HKMA suitability gate"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">場景分類</label>
+                  <select
+                    value={newSceneType}
+                    onChange={(e) => setNewSceneType(e.target.value as SceneType)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+                  >
+                    <option value="change-gate">核心變更門禁</option>
+                    <option value="cross-border-doc">跨境數據與合約</option>
+                    <option value="genai-wealth">GenAI 與財富文案</option>
+                  </select>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
