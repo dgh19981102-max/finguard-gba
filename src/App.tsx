@@ -212,6 +212,7 @@ export function App() {
         gatewayUrl: targetGw,
         gatewayPasscode: judgeCode,
         model: 'GLM-5.2',
+        arbiterModel: 'Qwen3.8-Flash',
         enableTieredRouting: true,
       }));
       notify(

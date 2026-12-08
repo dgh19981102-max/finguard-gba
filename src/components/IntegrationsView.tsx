@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, CloudLightning, Copy, Play, Server, Webhook } from 'lucide-react';
 import type { LedgerEntry, Locale, MaasConfig, McpInvocationResponse, NotifyFn } from '../types.ts';
 import {
+  CF_GATEWAY_ALLOWED_MODELS,
   DEFAULT_CF_GATEWAY_URL,
   DEFAULT_SCNET_ENDPOINT,
   resolveHeterogeneousArbiterModel,
@@ -121,13 +122,13 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
         headers,
         body: JSON.stringify({
           model: config.model,
-          max_tokens: 128,
+          max_tokens: 512,
           messages: [{ role: 'user', content: 'Respond with OK' }],
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setTestStatus('ok');
-      const okMsg = `Connected cleanly to ${targetUrl} (L2=${config.model}, L3=${resolveHeterogeneousArbiterModel(config.model, config.arbiterModel)}).`;
+      const okMsg = `Connected cleanly to ${targetUrl} (L2=${config.model}, L3=${resolveHeterogeneousArbiterModel(config.model, config.arbiterModel, config.mode)}).`;
       setTestMsg(okMsg);
       onNotify?.(okMsg, 'success');
     } catch (err) {
@@ -178,13 +179,18 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
           ).map(([modeId, title, desc]) => (
             <button
               key={modeId}
-              onClick={() =>
+              onClick={() => {
+                const gwSet = new Set<string>(CF_GATEWAY_ALLOWED_MODELS);
+                const nextModel =
+                  modeId === 'cf-gateway' && !gwSet.has(config.model) ? 'GLM-5.2' : config.model;
                 onChangeConfig({
                   ...config,
                   mode: modeId,
+                  model: nextModel,
+                  arbiterModel: resolveHeterogeneousArbiterModel(nextModel, config.arbiterModel, modeId),
                   endpoint: modeId === 'scnet-live' ? DEFAULT_SCNET_ENDPOINT : config.endpoint,
-                })
-              }
+                });
+              }}
               className={`text-left p-4 rounded-xl border transition ${
                 config.mode === modeId
                   ? 'border-navy-900 bg-navy-900 text-white'
@@ -228,12 +234,15 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                 onChangeConfig({
                   ...config,
                   model: nextL2,
-                  arbiterModel: resolveHeterogeneousArbiterModel(nextL2, config.arbiterModel),
+                  arbiterModel: resolveHeterogeneousArbiterModel(nextL2, config.arbiterModel, config.mode),
                 });
               }}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
             >
-              {SCNET_MODELS.map((m) => (
+              {(config.mode === 'cf-gateway'
+                ? SCNET_MODELS.filter((m) => (CF_GATEWAY_ALLOWED_MODELS as readonly string[]).includes(m.id))
+                : SCNET_MODELS
+              ).map((m) => (
                 <option key={m.id} value={m.id}>
                   [{m.tier}] {m.id} · {m.tag}
                 </option>
@@ -245,11 +254,14 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
               L3 異構終裁裁判（防同族回音室）
             </label>
             <select
-              value={resolveHeterogeneousArbiterModel(config.model, config.arbiterModel)}
+              value={resolveHeterogeneousArbiterModel(config.model, config.arbiterModel, config.mode)}
               onChange={(e) => onChangeConfig({ ...config, arbiterModel: e.target.value })}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
             >
-              {SCNET_MODELS.map((m) => (
+              {(config.mode === 'cf-gateway'
+                ? SCNET_MODELS.filter((m) => (CF_GATEWAY_ALLOWED_MODELS as readonly string[]).includes(m.id))
+                : SCNET_MODELS
+              ).map((m) => (
                 <option key={m.id} value={m.id}>
                   [{m.family}] {m.id}
                 </option>
@@ -289,7 +301,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             onChange={(e) => onChangeConfig({ ...config, enableTieredRouting: e.target.checked })}
             className="rounded"
           />
-          啟用三級分級異構路由：L1 確定性規則 (&lt;2ms) → L2 平價主力（含思維鏈）→ 高分歧自動喚醒 L3 異構終裁 ({resolveHeterogeneousArbiterModel(config.model, config.arbiterModel)})
+          啟用三級分級異構路由：L1 確定性規則 (&lt;2ms) → L2 平價主力（含思維鏈）→ 高分歧自動喚醒 L3 異構終裁 ({resolveHeterogeneousArbiterModel(config.model, config.arbiterModel, config.mode)})
         </label>
 
         <div className="flex flex-wrap items-center gap-3">

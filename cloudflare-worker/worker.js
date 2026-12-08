@@ -25,7 +25,7 @@ const ALLOWED_MODELS = new Set([
 ]);
 
 const MAX_BODY_BYTES = 24 * 1024;
-const MAX_TOKENS_CAP = 1800;
+const MAX_TOKENS_CAP = 3600;
 const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 const RATE_LIMIT_MAX_REQ = 30;
 const DAILY_GLOBAL_MAX_REQ = 120;

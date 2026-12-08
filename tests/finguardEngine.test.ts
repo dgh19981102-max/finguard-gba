@@ -1052,4 +1052,13 @@ describe('FinGuard GBA Neuro-Symbolic Multi-Agent Engine', () => {
     expect(DEFAULT_MAAS_CONFIG.apiKey).toBe('');
     expect(DEFAULT_MAAS_CONFIG.gatewayPasscode).toBe('');
   });
+
+  it('80. restricts L3 heterogeneous arbiter inside CF_GATEWAY_ALLOWED_MODELS when in cf-gateway mode', () => {
+    expect(resolveHeterogeneousArbiterModel('GLM-5.2', 'Claude-Opus-5.5', 'cf-gateway')).toBe('Qwen3.8-Flash');
+    expect(resolveHeterogeneousArbiterModel('Qwen3.8-Flash', 'Claude-Opus-5.5', 'cf-gateway')).toBe('GLM-5.2');
+    expect(resolveHeterogeneousArbiterModel('GLM-5.2', 'DeepSeek-V4.1-Flash-1017', 'cf-gateway')).toBe(
+      'DeepSeek-V4.1-Flash-1017'
+    );
+    expect(resolveHeterogeneousArbiterModel('GLM-5.2', 'Claude-Opus-5.5', 'scnet-live')).toBe('Claude-Opus-5.5');
+  });
 });

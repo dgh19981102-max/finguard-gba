@@ -4,7 +4,7 @@
 1. **Origin 锁定**：仅允许 `https://dgh19981102-max.github.io` 与本地 `localhost:5173` / `127.0.0.1:4173` 调用；
 2. **评审隐藏口令门禁（`X-Demo-Passcode`）**：必须与 Worker Secret `DEMO_PASSCODE` 匹配；公开页面默认走零 Key 沙盒，唯有通过评审专属链接 `?judge=<PASSCODE>` 自动激活（且立刻从浏览器地址栏洗掉口令）；
 3. **赛后自动关停时间锁**：UTC `2027-03-31T23:59:59Z` 后自动返回 `410 Gone`，杜绝长期公网暴露；
-4. **预算封顶 + 模型白名单 + KV 全局日限流**：搭配 SCNet 后台 **仅授权 `GLM-5.2`、`DeepSeek-V4.1-Flash-1017`、`Qwen3.8-Flash` 3 个高性价比模型**的独立可撤销子 Key，叠加 Workers KV **每日全局硬熔断 ≤ 120 次**、`max_tokens` ≤ 1800、请求体 ≤ 24 KB、单 IP 每小时 ≤ 30 次；
+4. **预算封顶 + 模型白名单 + KV 全局日限流**：搭配 SCNet 后台 **仅授权 `GLM-5.2`、`DeepSeek-V4.1-Flash-1017`、`Qwen3.8-Flash` 3 个高性价比模型**的独立可撤销子 Key，叠加 Workers KV **每日全局硬熔断 ≤ 120 次**、`max_tokens` ≤ 3600、请求体 ≤ 24 KB、单 IP 每小时 ≤ 30 次；
 5. **密钥零落地**：前端源码、文档与 Git 仓库完全不包含 `SCNET_API_KEY` 与 `DEMO_PASSCODE`。
 
 ## 四步极速部署
