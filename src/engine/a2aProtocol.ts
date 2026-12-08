@@ -5,6 +5,7 @@ import type {
   ChangeRequestInput,
   UncertaintyCalibration,
 } from '../types.ts';
+import { CONFORMAL_CALIBRATION_PARAMS } from '../data/benchmarkReport.ts';
 
 function fastDigest12(text: string): string {
   let h1 = 0xdeadbeef;
@@ -45,7 +46,8 @@ export function computeUncertaintyCalibration(
   );
 
   const fused = hasNeural ? arbitration!.fusedScore : ruleScore;
-  const spread = Math.round(4 + divergenceEntropy * 24);
+  const qCal = CONFORMAL_CALIBRATION_PARAMS.conformalQ90;
+  const spread = Math.round(Math.max(4, qCal * (0.25 + divergenceEntropy * 0.75)));
   const riskInterval: [number, number] = [
     Math.max(0, fused - spread),
     Math.min(100, fused + spread),
@@ -59,14 +61,15 @@ export function computeUncertaintyCalibration(
   const stpEligible = !abstentionTriggered && fused < 20 && ruleReport.counts.fail === 0;
   const confidencePercent = Math.max(12, Math.min(99, Math.round((1 - divergenceEntropy * 0.82) * 100)));
 
+  const calTag = `Split Conformal q̂₀.₉₀=${qCal} (${CONFORMAL_CALIBRATION_PARAMS.empiricalCoverage}% empirical coverage on 50 HKMA/SFC cases).`;
   let calibrationNote =
-    'Engines calibrated with tight conformal interval; automated gate decision reliable.';
+    `Engines calibrated with tight conformal interval; automated gate decision reliable. ${calTag}`;
   if (abstentionTriggered) {
     calibrationNote =
-      'Selective Abstention Triggered: high epistemic divergence or adversarial signal exceeds autonomous STP threshold; mandatory Four-Eyes MLRO takeover.';
+      `Selective Abstention Triggered: high epistemic divergence or adversarial signal exceeds autonomous STP threshold; mandatory Four-Eyes MLRO takeover. ${calTag}`;
   } else if (stpEligible) {
     calibrationNote =
-      'Straight-Through Processing (STP) Eligible: minimal divergence entropy and narrow risk interval across all 8 domains.';
+      `Straight-Through Processing (STP) Eligible: minimal divergence entropy and narrow risk interval across all 8 domains. ${calTag}`;
   }
 
   return {

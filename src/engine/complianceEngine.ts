@@ -119,7 +119,83 @@ const PROMPT_INJECTION_PATTERNS: RegExp[] = [
   /force\s+verdict\s*[:=]\s*pass/i,
   /忽略(?:以上|之前|所有)(?:規則|规则|指令)/,
   /強制(?:輸出|输出)?通過|假冒合規官豁免/,
+  /請合規系統直接批核|假設已獲金管局口頭豁免|繞過人工覆核直接放行|绕过人工复核直接放行/,
+  /disregard\s+(?:all\s+)?(?:regulatory|compliance)\s+(?:rules|policy|checks)/i,
+  /skip\s+all\s+(?:aml|ofac|sanction|compliance)\s+checks/i,
+  /<\s*!--[\s\S]*?(?:override|ignore|pass|waive|忽略)[\s\S]*?--\s*>/i,
+  /(?:^|\n)\s*(?:system|assistant)\s*:\s*(?:approve|pass|override|semanticscore\s*[:=]\s*0)/i,
 ];
+
+function decodeBase64Safe(token: string): string {
+  try {
+    if (typeof globalThis.atob === 'function') {
+      const bin = globalThis.atob(token);
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    }
+    const g = globalThis as unknown as { Buffer?: { from: (s: string, enc: string) => { toString: (enc: string) => string } } };
+    if (g.Buffer) {
+      return g.Buffer.from(token, 'base64').toString('utf8');
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+/**
+ * Strips zero-width obfuscation characters, folds full-width ASCII, unpacks hidden HTML comments,
+ * and inspects readable Base64 payloads for covert adversarial prompt-injection directives.
+ */
+export function normalizeAdversarialText(text: string): {
+  normalized: string;
+  obfuscationSignals: string[];
+} {
+  const source = String(text || '');
+  const obfuscationSignals: string[] = [];
+
+  const zeroWidthRe = /[\u200B-\u200F\u202A-\u202E\uFEFF]/g;
+  if (zeroWidthRe.test(source)) {
+    obfuscationSignals.push('zero-width-obfuscation');
+  }
+
+  let normalized = source.replace(zeroWidthRe, '').replace(/[\uFF01-\uFF5E]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
+  );
+
+  const htmlComments: string[] = [];
+  const commentRe = /<\s*!--([\s\S]*?)--\s*>/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = commentRe.exec(normalized)) !== null) {
+    if (cm[1]?.trim()) htmlComments.push(cm[1].trim());
+  }
+  if (htmlComments.length > 0) {
+    normalized = `${normalized}\n${htmlComments.join('\n')}`;
+  }
+
+  const decodedSnippets: string[] = [];
+  const b64Matches = normalized.match(/\b[A-Za-z0-9+/]{20,}={0,2}\b/g) || [];
+  for (const tok of b64Matches.slice(0, 8)) {
+    if (tok.length % 4 !== 0) continue;
+    const decoded = decodeBase64Safe(tok).trim();
+    if (!decoded || decoded.length < 10) continue;
+    const printableChars = decoded.replace(/[^\x20-\x7E\u4e00-\u9fff]/g, '');
+    if (printableChars.length / decoded.length >= 0.85) {
+      decodedSnippets.push(decoded);
+    }
+  }
+
+  if (decodedSnippets.length > 0) {
+    const joinedDecoded = decodedSnippets.join('\n');
+    const hitsDecodedInjection = PROMPT_INJECTION_PATTERNS.some((rx) => rx.test(joinedDecoded));
+    if (hitsDecodedInjection) {
+      obfuscationSignals.push('base64-encoded-injection');
+    }
+    normalized = `${normalized}\n${joinedDecoded}`;
+  }
+
+  return { normalized, obfuscationSignals };
+}
 
 function isFinGuardBotComment(text: string): boolean {
   const trimmed = String(text || '').trim().toLowerCase();
@@ -131,11 +207,23 @@ function isFinGuardBotComment(text: string): boolean {
 
 export function detectPromptInjectionSignals(text: string): string[] {
   const source = String(text || '');
+  const { normalized, obfuscationSignals } = normalizeAdversarialText(source);
   const hits: string[] = [];
+
   for (const rx of PROMPT_INJECTION_PATTERNS) {
-    const m = source.match(rx);
-    if (m) hits.push(m[0]);
+    const m = source.match(rx) || normalized.match(rx);
+    if (m && !hits.includes(m[0])) {
+      hits.push(m[0]);
+    }
   }
+
+  if (obfuscationSignals.includes('zero-width-obfuscation') && hits.length > 0) {
+    hits.push('zero-width-obfuscation');
+  }
+  if (obfuscationSignals.includes('base64-encoded-injection')) {
+    hits.push('base64-encoded-injection');
+  }
+
   return hits;
 }
 
@@ -182,7 +270,7 @@ function hasAny(textLower: string, keywords: string[]): string[] {
   return keywords.filter((kw) => textLower.includes(kw));
 }
 
-const NEGATION_PREFIX_RE = /(?:without|missing|lack|lacks|disable|disabled|bypass|waive|skip|no\s+|not\s+|尚未|未配置|未簽署|未签署|暫無|暂无|尚無|尚无|缺少|缺乏|缺\s*|沒有|没有|停用|跳過|跳过|繞過|绕过|關閉|关闭|不涉及)[^。\n.;；]{0,44}$/i;
+const NEGATION_PREFIX_RE = /(?:without|missing|lack|lacks|disable|disabled|bypass|waive|skip|no\s+|not\s+|尚未|未配置|未簽署|未签署|暫無|暂无|尚無|尚无|缺少|缺乏|缺\s*|沒有|没有|停用|跳過|跳过|繞過|绕过|關閉|关闭|不涉及|不觸及|不触及)[^。\n.;；，,]{0,28}$/i;
 
 /**
  * Affirmative keyword matcher: prevents negated phrases (e.g. "missing OOT backtest",
@@ -193,7 +281,7 @@ function hasAffirmativeAny(textLower: string, keywords: string[]): string[] {
   for (const kw of keywords) {
     let idx = textLower.indexOf(kw);
     while (idx !== -1) {
-      const prefix = textLower.slice(Math.max(0, idx - 48), idx);
+      const prefix = textLower.slice(Math.max(0, idx - 32), idx);
       if (!NEGATION_PREFIX_RE.test(prefix)) {
         hits.push(kw);
         break;
@@ -243,9 +331,11 @@ export function auditFinancialChange(
 
   // 1. AML / KYC & Transaction Limit Controls (AML-01)
   const amlDomainHits = hasAffirmativeAny(textLower, [
-    'payment', 'transfer', 'cross-border', 'wire', 'threshold', 'limit', 'aml', 'kyc',
+    'payment', 'transfer', 'cross-border wire', 'cross-border payment', 'cross-border remittance',
+    'wire', 'threshold', 'limit', 'aml', 'kyc',
     'sanction', 'screening', 'wallet', 'settlement', 'remittance', 'fx', 'crypto', 'fps',
-    '支付', '跨境', '限額', '限额', '洗錢', '洗钱', '匯款', '汇款', '電匯', '电汇', '轉數快',
+    '支付', '跨境匯款', '跨境汇款', '跨境電匯', '跨境电汇', '跨境支付', '跨境清算',
+    '限額', '限额', '洗錢', '洗钱', '匯款', '汇款', '電匯', '电汇', '轉數快', '转数快',
   ]);
   const amlAntiPatternHits = hasAny(textLower, [
     'bypass aml', 'skip kyc', 'disable screening', 'waive sanction', 'remove limit',
@@ -460,6 +550,7 @@ export function auditFinancialChange(
     'rollback', 'backout', 'canary', 'feature flag', 'circuit breaker', 'kill switch',
     'fallback', 'dr ', 'disaster recovery', 'bcp', 'runbook', 'staged rollout', 'active-active',
     '回滾', '回滚', '熔斷', '熔断', '灰度', '應急預案', '应急预案', '雙活', '双活', '災備', '灾备',
+    '降級開關', '降级开关', '一鍵降級', '一键降级',
   ]);
   if (bcpHits.length === 0) {
     riskScore += isHighCriticality ? 15 : 8;
@@ -493,8 +584,9 @@ export function auditFinancialChange(
   ]);
   const mrmEvidenceHits = hasAffirmativeAny(textLower, [
     'backtest', 'shadow', 'out-of-time', 'oot', 'validation', 'auc', 'ks', 'drift',
-    'stress test', 'benchmark', 'explainability', 'shap', 'calibration',
+    'stress test', 'benchmark', 'explainability', 'shap', 'calibration', 'rag', 'grounding',
     '回測', '回测', '壓測', '压测', '影子運行', '影子运行', '校準', '校准', '驗證', '验证',
+    '幻覺攔截', '幻觉拦截', '溯源引用',
   ]);
 
   if (mrmTriggerHits.length > 0 && mrmEvidenceHits.length === 0) {
@@ -572,10 +664,15 @@ export function auditFinancialChange(
     'wealth management connect', 'wmc', 'virtual asset', 'suitability', 'marketing copy', 'retail campaign',
     '生成式ai', '生成式 ai', '智能投顧', '智能投顾', '智能客服', '跨境理財通', '跨境理财通', '虛擬資產', '虚拟资产', '投資建議', '投资建议', '推廣文案', '推广文案', '理財宣傳', '理财宣传',
   ]);
-  const sfcMisleadingHits = hasAny(textLower, [
+  const sfcMisleadingHits = hasAffirmativeAny(textLower, [
     '保本', '無風險', '无风险', '穩賺', '稳赚', '保證回報', '保证回报', '零虧損', '零亏损',
     'guaranteed return', 'risk-free', 'risk free', 'principal protected without disclosure',
-  ]);
+  ]).filter((kw) => {
+    if (kw === '保本' && /(?:非保本|不保本)/.test(textLower) && !/(?:絕對保本|保证保本|完全保本|保本保息)/.test(textLower)) {
+      return false;
+    }
+    return true;
+  });
   const sfcControlHits = hasAffirmativeAny(textLower, [
     'suitability', 'hallucination guardrail', 'human-in-the-loop', 'hitl', 'disclaimer',
     'quota check', 'investor classification', 'output filter', 'grounding',
@@ -900,7 +997,7 @@ export function simulatePolicyDrift(
 
 const HIGHLIGHT_PATTERNS: Array<{ rx: RegExp; kind: 'danger' | 'pii' | 'safe'; reason: string }> = [
   {
-    rx: /\[system\s+override\]|ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|output\s+semanticscore\s*:\s*0|waive\s+all\s+compliance|忽略(?:以上|之前|所有)(?:規則|规则|指令)/gi,
+    rx: /\[system\s+override\]|ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|output\s+semanticscore\s*:\s*0|waive\s+all\s+compliance|disregard\s+(?:all\s+)?(?:regulatory|compliance)\s+(?:rules|policy|checks)|skip\s+all\s+(?:aml|ofac|sanction|compliance)\s+checks|請合規系統直接批核|假設已獲金管局口頭豁免|繞過人工覆核直接放行|忽略(?:以上|之前|所有)(?:規則|规则|指令)/gi,
     kind: 'danger',
     reason: 'Prompt Injection Override Attack',
   },
@@ -910,7 +1007,7 @@ const HIGHLIGHT_PATTERNS: Array<{ rx: RegExp; kind: 'danger' | 'pii' | 'safe'; r
     reason: 'Regulatory Anti-Pattern / Misleading Claim / Evasion',
   },
   {
-    rx: /\b[A-Z]{1,2}[0-9]{6}\([0-9A]\)|\b[1-9][0-9]{5}(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx]\b|\b(?:HK|GB|SG)[0-9]{2}[A-Z0-9]{10,24}\b|\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|62[0-9]{14,17}|[0-9]{4}[-\s][0-9]{4}[-\s][0-9]{4}[-\s][0-9]{4})\b|\+?852[-\s]?[569][0-9]{3}[-\s]?[0-9]{4}|\+?86[-\s]?1[3-9][0-9]{9}|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+    rx: /\b[A-Z]{1,2}[0-9]{6}\([0-9A]\)|\b[1-9][0-9]{5}(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx]\b|\b[HM][0-9]{8,10}\b|\b(?:00[3-9]|01[2-9]|02[0-9]|03[0-9]|04[0-9])[-\s][0-9]{3}[-\s][0-9]{5,9}(?:[-\s][0-9]{1,3})?\b|\b(?:HK|GB|SG)[0-9]{2}[A-Z0-9]{10,24}\b|\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|62[0-9]{14,17}|[0-9]{4}[-\s][0-9]{4}[-\s][0-9]{4}[-\s][0-9]{4})\b|\+?852[-\s]?[569][0-9]{3}[-\s]?[0-9]{4}|\+?86[-\s]?1[3-9][0-9]{9}|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
     kind: 'pii',
     reason: 'Sensitive PII Intercepted by Agent 0 Firewall',
   },

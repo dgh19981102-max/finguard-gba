@@ -17,18 +17,23 @@ import type {
   ImageEnhanceMode,
   Locale,
   MaasConfig,
+  NotifyFn,
   OcrLang,
   OmniDocParseResult,
 } from '../types.ts';
-import { generateMobilePhotoSampleFile } from '../engine/imagePreprocess.ts';
+import {
+  generateHkChineseStampSampleFile,
+  generateMobilePhotoSampleFile,
+} from '../engine/imagePreprocess.ts';
 import { parseAnyFinancialFile } from '../engine/omniDocParser.ts';
 import { detectCrossDocumentContradictions } from '../engine/crossDocVerifier.ts';
-import { verdictBadgeStyle } from '../i18n.ts';
+import { pickLocale, verdictBadgeStyle } from '../i18n.ts';
 
 interface OmniDocStudioProps {
   locale: Locale;
   maasConfig: MaasConfig;
   onSendToCockpit: (created: ChangeRequestInput) => Promise<void>;
+  onNotify?: NotifyFn;
 }
 
 const DEFAULT_PRIMARY_CONFLICT_DOC = `【主變更審批單：跨境匯款核心路由 v3】
@@ -42,12 +47,13 @@ export const OmniDocStudio: React.FC<OmniDocStudioProps> = ({
   locale,
   maasConfig,
   onSendToCockpit,
+  onNotify,
 }) => {
   const [currentFile, setCurrentFile] = useState<File | null>(null);
   const [enhanceMode, setEnhanceMode] = useState<ImageEnhanceMode>('enhanced');
   const [rotationDeg, setRotationDeg] = useState<0 | 90 | 180 | 270>(0);
-  const [ocrLang, setOcrLang] = useState<OcrLang>('eng');
-  const [useVisionVlm, setUseVisionVlm] = useState(false);
+  const [ocrLang, setOcrLang] = useState<OcrLang>('chi_tra+eng');
+  const [useVisionVlm, setUseVisionVlm] = useState(true);
 
   const [isParsing, setIsParsing] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
@@ -96,6 +102,15 @@ export const OmniDocStudio: React.FC<OmniDocStudioProps> = ({
       setParseResult(res);
       setEditedText(res.correctedText);
       setDocTitle(`[Omni-Doc] ${res.fileName}`);
+      onNotify?.(
+        pickLocale(
+          locale,
+          `本地零出境解析完成：${res.fileName} (置信度 ${res.confidence}%)`,
+          `本地零出境解析完成：${res.fileName} (置信度 ${res.confidence}%)`,
+          `Zero-egress parse complete: ${res.fileName} (${res.confidence}% conf)`
+        ),
+        'success'
+      );
     } catch (err) {
       setParseError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -120,6 +135,14 @@ export const OmniDocStudio: React.FC<OmniDocStudioProps> = ({
     setEnhanceMode('enhanced');
     setRotationDeg(0);
     await runParse(sampleFile, { mode: 'enhanced', rot: 0, lang: 'eng' });
+  };
+
+  const handleLoadChineseStampSample = async () => {
+    const sampleFile = await generateHkChineseStampSampleFile();
+    setOcrLang('chi_tra+eng');
+    setEnhanceMode('enhanced');
+    setRotationDeg(0);
+    await runParse(sampleFile, { mode: 'enhanced', rot: 0, lang: 'chi_tra+eng', vlm: useVisionVlm });
   };
 
   const handleRotateAndReparse = () => {
@@ -186,14 +209,24 @@ export const OmniDocStudio: React.FC<OmniDocStudioProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={handleLoadMobileSample}
-          disabled={isParsing}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shadow-sm transition disabled:opacity-60"
-        >
-          <Camera className="w-4 h-4 text-gold-500" />
-          一鍵載入模擬手機實拍樣張（實測去陰影 + 真 OCR）
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleLoadMobileSample}
+            disabled={isParsing}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-navy-900 text-navy-900 hover:bg-slate-50 text-xs font-bold transition disabled:opacity-60"
+          >
+            <Camera className="w-4 h-4" />
+            載入英文備忘實拍樣張
+          </button>
+          <button
+            onClick={handleLoadChineseStampSample}
+            disabled={isParsing}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shadow-sm transition disabled:opacity-60"
+          >
+            <Camera className="w-4 h-4 text-gold-500" />
+            一鍵載入繁英蓋章合同實拍樣張
+          </button>
+        </div>
       </div>
 
       {/* Dropzone & Controls */}
@@ -296,7 +329,7 @@ export const OmniDocStudio: React.FC<OmniDocStudioProps> = ({
               onChange={(e) => setUseVisionVlm(e.target.checked)}
               className="rounded"
             />
-            啟用 SCNet Vision VLM（需配 Key）
+            啟用零出境脫敏 + SCNet 大模型二次糾錯
           </label>
         </div>
       </div>
@@ -372,6 +405,28 @@ export const OmniDocStudio: React.FC<OmniDocStudioProps> = ({
                   className="w-full h-56 object-contain bg-white"
                 />
               </div>
+            </div>
+          )}
+
+          {(parseResult.llmStructuredSummary || typeof parseResult.piiMaskedBeforeLlm === 'number') && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="font-bold flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                  零出境脫敏 + 大模型二次結構化糾錯摘要
+                  {parseResult.llmCorrectionModel && (
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white border border-emerald-300">
+                      {parseResult.llmCorrectionModel}
+                    </span>
+                  )}
+                </div>
+                {parseResult.llmStructuredSummary && <div>{parseResult.llmStructuredSummary}</div>}
+              </div>
+              {typeof parseResult.piiMaskedBeforeLlm === 'number' && (
+                <span className="px-2.5 py-1 rounded-full bg-white border border-emerald-300 font-mono text-[11px] font-bold">
+                  送出前掩碼 {parseResult.piiMaskedBeforeLlm} 處 PII
+                </span>
+              )}
             </div>
           )}
 

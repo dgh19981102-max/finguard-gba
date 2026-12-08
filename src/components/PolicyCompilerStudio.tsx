@@ -13,7 +13,7 @@ import type {
 import { auditFinancialChange, simulatePolicyDrift } from '../engine/complianceEngine.ts';
 import { compileSopToRules } from '../engine/maasClient.ts';
 import { queryRegulatoryKnowledgeGraph, REG_KG_AUTHORITY_MAP } from '../engine/regKnowledgeGraph.ts';
-import { t, verdictBadgeStyle } from '../i18n.ts';
+import { pickLocale, t, verdictBadgeStyle } from '../i18n.ts';
 
 const NO_CODE_TEMPLATES = [
   {
@@ -204,7 +204,12 @@ export const PolicyCompilerStudio: React.FC<PolicyCompilerStudioProps> = ({
           <div>
             <h3 className="text-sm font-bold text-navy-900 flex items-center gap-2">
               <Network className="w-4 h-4 text-gold-500" />
-              香港 / 大灣區金融監管知識圖譜與帶條款溯源問答 (RegKG Q&amp;A · 對應數碼港金融場景 6)
+              {pickLocale(
+                locale,
+                '香港 / 大灣區金融監管知識圖譜與帶條款溯源問答 (RegKG Q&A · 對應數碼港金融場景 6)',
+                '香港 / 大湾区金融监管知识图谱与带条款溯源问答 (RegKG Q&A · 对应数码港金融场景 6)',
+                'HK / GBA Regulatory Knowledge Graph & Clause-Cited Q&A (Cyberport Scenario 6)'
+              )}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               精準索引 HKMA、SFC、PCPD/CAC 大灣區標準合同、FATF 與 Fed SR 11-7 十二組核心條款，問答直給法條出處與聯動門禁規則。

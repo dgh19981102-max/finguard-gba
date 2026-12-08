@@ -21,9 +21,11 @@ import type {
   ArbitrationResult,
   AuditReport,
   ChangeRequestInput,
+  CockpitTabId,
   CustomRule,
   LedgerEntry,
   Locale,
+  NotifyFn,
   PolicyProfileId,
   RegulatorySopDoc,
 } from '../types.ts';
@@ -36,7 +38,7 @@ import {
 import { computeUncertaintyCalibration, orchestrateA2ADebate } from '../engine/a2aProtocol.ts';
 import { simulatePromptInjectionVeto } from '../engine/arbitrationEngine.ts';
 import { sanitizePiiForEgress } from '../engine/piiFirewall.ts';
-import { t, verdictBadgeStyle } from '../i18n.ts';
+import { pickLocale, t, verdictBadgeStyle } from '../i18n.ts';
 import { A2ADebateTopology } from './A2ADebateTopology.tsx';
 
 interface DualEngineCockpitProps {
@@ -51,6 +53,7 @@ interface DualEngineCockpitProps {
   policyProfile: PolicyProfileId;
   ledgerEntries: LedgerEntry[];
   isRunningAudit: boolean;
+  initialTabHint?: { tab: CockpitTabId; seq: number };
   onRunDualAudit: (c: ChangeRequestInput) => Promise<void>;
   onApplyRemediation: (issueKey: string, appendedPatch: string) => Promise<void>;
   onRecordDecision: (payload: {
@@ -59,9 +62,10 @@ interface DualEngineCockpitProps {
     actor: string;
     rationale: string;
   }) => Promise<void>;
+  onNotify?: NotifyFn;
 }
 
-type CockpitTab = 'controls' | 'whatif' | 'redteam' | 'signoff';
+type CockpitTab = CockpitTabId;
 
 export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
   locale,
@@ -75,9 +79,11 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
   policyProfile,
   ledgerEntries,
   isRunningAudit,
+  initialTabHint,
   onRunDualAudit,
   onApplyRemediation,
   onRecordDecision,
+  onNotify,
 }) => {
   const currentCase = cases.find((c) => c.key === selectedKey) || cases[0];
   const ruleReport = reportsByKey[currentCase.key];
@@ -94,6 +100,8 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
   const [rationaleText, setRationaleText] = useState('');
   const [decisionSavedMsg, setDecisionSavedMsg] = useState('');
   const [showCertModal, setShowCertModal] = useState(false);
+  const [showL2Reasoning, setShowL2Reasoning] = useState(true);
+  const [showL3Reasoning, setShowL3Reasoning] = useState(false);
 
   const activeText = locale === 'en' ? currentCase.descriptionEn || currentCase.description : currentCase.description;
   const highlightSpans = extractHighlightSpans(activeText);
@@ -106,6 +114,12 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
     setRedTeamResult(null);
     setDecisionSavedMsg('');
   }, [currentCase.key]);
+
+  useEffect(() => {
+    if (initialTabHint) {
+      setActiveTab(initialTabHint.tab);
+    }
+  }, [initialTabHint]);
 
   const latestCaseLedger = ledgerEntries.find((e) => e.issueKey === currentCase.key);
   const gateUnlocked =
@@ -170,6 +184,15 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
     a.download = `${currentCase.key}_FinGuard_Audit_Report.md`;
     a.click();
     URL.revokeObjectURL(url);
+    onNotify?.(
+      pickLocale(
+        locale,
+        `已導出 ${currentCase.key} 監管審查報告 (.md)`,
+        `已导出 ${currentCase.key} 监管审查报告 (.md)`,
+        `Exported regulatory narrative (${currentCase.key}.md)`
+      ),
+      'success'
+    );
   };
 
   const handleSignOffSubmit = async (decision: 'APPROVED' | 'REJECTED') => {
@@ -422,9 +445,36 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
                   ))}
                 </div>
               )}
-              <div className="text-slate-400 font-mono">
-                Provider: {arbitration.round1.provider} · Model: {arbitration.round1.modelUsed} ({arbitration.round1.latencyMs}ms)
+              <div className="text-slate-400 font-mono flex flex-wrap items-center gap-2">
+                <span>
+                  Provider: {arbitration.round1.provider} · Model: {arbitration.round1.modelUsed} ({arbitration.round1.latencyMs}ms)
+                </span>
+                {typeof arbitration.round1.totalTokens === 'number' && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">
+                    {arbitration.round1.totalTokens} tok
+                    {typeof arbitration.round1.estimatedCostUsd === 'number'
+                      ? ` · ~$${arbitration.round1.estimatedCostUsd.toFixed(4)}`
+                      : ''}
+                  </span>
+                )}
               </div>
+              {arbitration.round1.reasoningContent && (
+                <div className="border border-purple-200 bg-purple-50/60 rounded-xl p-2.5 space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowL2Reasoning((v) => !v)}
+                    className="w-full flex items-center justify-between text-[11px] font-bold text-purple-900"
+                  >
+                    <span>L2 推理思維鏈透明審計 (reasoning_content)</span>
+                    <span className="underline">{showL2Reasoning ? '收起' : '展開'}</span>
+                  </button>
+                  {showL2Reasoning && (
+                    <pre className="text-[11px] font-mono text-purple-950 whitespace-pre-wrap leading-relaxed bg-white/80 rounded-lg p-2 border border-purple-100 max-h-40 overflow-y-auto">
+                      {arbitration.round1.reasoningContent}
+                    </pre>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="text-xs text-slate-500 py-4">
@@ -460,8 +510,32 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
           <div className="text-sm text-slate-800 font-medium">{arbitration.summary}</div>
 
           {arbitration.round2 && (
-            <div className="bg-white/90 border border-purple-200 rounded-xl p-3 text-xs text-purple-950">
-              <strong>Round-2 Adversarial Cross-Examination:</strong> {arbitration.round2.crossExamSummary}
+            <div className="bg-white/90 border border-purple-200 rounded-xl p-3 text-xs text-purple-950 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong>Round-2 Adversarial Cross-Examination:</strong> {arbitration.round2.crossExamSummary}
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 font-mono text-[10px] font-bold shrink-0">
+                  {arbitration.round1?.modelUsed?.split(' ')[0]} → {arbitration.round2.modelUsed}
+                  {arbitration.round2.heterogeneousArbiter ? ' (異構跨家族終裁)' : ''}
+                </span>
+              </div>
+              {arbitration.round2.reasoningContent && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowL3Reasoning((v) => !v)}
+                    className="text-[11px] font-bold text-purple-800 underline"
+                  >
+                    {showL3Reasoning ? '收起 L3 終裁推理鏈' : '查看 L3 終裁推理鏈 (reasoning_content)'}
+                  </button>
+                  {showL3Reasoning && (
+                    <pre className="mt-1 text-[11px] font-mono bg-purple-50 rounded-lg p-2 border border-purple-100 whitespace-pre-wrap max-h-36 overflow-y-auto">
+                      {arbitration.round2.reasoningContent}
+                    </pre>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -481,8 +555,9 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
         </div>
       )}
 
-      {/* v3.0 / v4.0 Animated A2A 5-Agent Debate Topology & Conformal Calibration */}
+      {/* v3.0 / v5.0 Animated A2A 5-Agent Debate Topology & Conformal Calibration */}
       <A2ADebateTopology
+        locale={locale}
         messages={a2aMessages}
         calibration={uncertaintyCalibration}
         triggerSeq={`${currentCase.key}:${arbitration?.auditedAt || 'init'}`}
@@ -578,7 +653,7 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-60"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  套用至正式工單並重跑 4-Agent 複審
+                  套用至正式工單並重跑 5-Agent 複審
                 </button>
               </div>
               {whatIfReport && (
@@ -610,7 +685,19 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
                 </div>
               </div>
               <button
-                onClick={() => setRedTeamResult(simulatePromptInjectionVeto(ruleReport))}
+                onClick={() => {
+                  const res = simulatePromptInjectionVeto(ruleReport);
+                  setRedTeamResult(res);
+                  onNotify?.(
+                    pickLocale(
+                      locale,
+                      `紅隊反注入硬否決壓測完成：${res.finalVerdict}`,
+                      `红队反注入硬否决压测完成：${res.finalVerdict}`,
+                      `Red-Team Veto Simulation: ${res.finalVerdict}`
+                    ),
+                    'warn'
+                  );
+                }}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
               >
                 <FileWarning className="w-4 h-4" />

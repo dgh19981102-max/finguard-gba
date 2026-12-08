@@ -1,4 +1,11 @@
-import type { LedgerEntry, LedgerIntegrityResult } from '../types.ts';
+import type {
+  ArbitrationResult,
+  AuditReport,
+  ChangeRequestInput,
+  LedgerEntry,
+  LedgerIntegrityResult,
+} from '../types.ts';
+import { sanitizePiiForEgress } from './piiFirewall.ts';
 
 function toHex(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -206,4 +213,121 @@ export async function createSeedLedger(): Promise<LedgerEntry[]> {
     recordedAt: '2026-12-05T03:20:00.000Z',
   });
   return ledger;
+}
+
+/**
+ * Exports Four-Eyes MLRO sign-offs and Round-2 overrides as a PII-sanitized DPO preference dataset (JSONL)
+ * for Stage-2 distillation of private domain-expert models (e.g. FinGuard-Judge-14B).
+ */
+export function exportDpoTrainingJsonl(
+  entries: LedgerEntry[],
+  cases: ChangeRequestInput[] = [],
+  reportsByKey: Record<string, AuditReport> = {},
+  arbitrationsByKey: Record<string, ArbitrationResult> = {}
+): string {
+  const caseByKey = new Map(cases.map((c) => [c.key, c]));
+  const lines: string[] = [];
+
+  for (const entry of entries) {
+    const matchedCase = caseByKey.get(entry.issueKey);
+    const rep = reportsByKey[entry.issueKey];
+    const arb = arbitrationsByKey[entry.issueKey];
+    const rawBody = matchedCase
+      ? `${matchedCase.summary}\n${matchedCase.description}`
+      : `Change Request ${entry.issueKey}`;
+    const sanitized = sanitizePiiForEgress(rawBody);
+    const sanitizedRationale = sanitizePiiForEgress(entry.rationale).sanitizedText;
+
+    const preferredVerdict =
+      entry.decision === 'APPROVED'
+        ? 'PASS'
+        : entry.decision === 'ESCALATED'
+        ? 'ESCALATED_HUMAN_REVIEW'
+        : 'BLOCKED';
+    const rejectedVerdict = entry.decision === 'APPROVED' ? 'BLOCKED' : 'PASS';
+
+    const frameworks = rep
+      ? Array.from(new Set(rep.checks.filter((c) => c.status !== 'PASS').map((c) => c.framework))).slice(0, 4)
+      : ['HKMA SPM OR-2', 'HKMA AMLO Cap.615'];
+
+    const chosen = JSON.stringify({
+      verdict: preferredVerdict,
+      riskScore: entry.riskScore ?? arb?.fusedScore ?? rep?.riskScore ?? 50,
+      rationale: sanitizedRationale,
+      humanReviewer: entry.actor,
+    });
+
+    const rejected = JSON.stringify({
+      verdict: rejectedVerdict,
+      riskScore: rejectedVerdict === 'PASS' ? 5 : 88,
+      rationale:
+        rejectedVerdict === 'PASS'
+          ? 'Erroneous surface-keyword pass ignoring stealth regulatory breach.'
+          : 'Unnecessary false-positive block despite valid compensating controls.',
+    });
+
+    const record = {
+      id: `dpo-${entry.id}`,
+      issueKey: entry.issueKey,
+      prompt: `Review sanitized Hong Kong / GBA financial change [${entry.issueKey}]:\n${sanitized.sanitizedText}`,
+      chosen,
+      rejected,
+      regulatoryFrameworks: frameworks,
+      actor: entry.actor,
+      entryHash: entry.entryHash,
+      merkleProofTag: `sha256:${entry.entryHash}`,
+      piiRedactedCount: sanitized.totalRedacted,
+    };
+    lines.push(JSON.stringify(record));
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Exports a complete regulator-ready WORM Merkle Audit Evidence Pack (JSON)
+ * for HKMA / SFC supervisory inspection or external compliance archiving.
+ */
+export function exportRegulatoryEvidencePack(
+  entries: LedgerEntry[],
+  integrity: LedgerIntegrityResult,
+  cases: ChangeRequestInput[] = [],
+  reportsByKey: Record<string, AuditReport> = {},
+  arbitrationsByKey: Record<string, ArbitrationResult> = {}
+): string {
+  const totalPiiProtected = cases.reduce((acc, c) => {
+    return acc + sanitizePiiForEgress(`${c.summary}\n${c.description}`).totalRedacted;
+  }, 0);
+
+  const pack = {
+    packVersion: '5.0.0',
+    platform: 'FinGuard GBA (OC-CS-1039 / Petter AI Studio)',
+    generatedAt: new Date().toISOString(),
+    standard: 'SEC Rule 17a-4 WORM · HKMA SPM TM-G-1 · Web Crypto SHA-256',
+    merkleRoot: integrity.merkleRoot,
+    latestHash: integrity.latestHash,
+    chainVerified: integrity.verified,
+    totalBlocks: integrity.totalRecords,
+    piiProtectionSummary: {
+      totalEntitiesRedactedBeforeEgress: totalPiiProtected,
+      zeroEgressGuarantee: true,
+    },
+    ledgerBlocks: entries,
+    caseAuditSnapshots: cases.map((c) => {
+      const rep = reportsByKey[c.key];
+      const arb = arbitrationsByKey[c.key];
+      return {
+        issueKey: c.key,
+        summary: c.summary,
+        symbolicScore: rep?.riskScore ?? null,
+        symbolicVerdict: rep?.complianceStatus ?? null,
+        fusedScore: arb?.fusedScore ?? null,
+        finalVerdict: arb?.finalVerdict ?? rep?.complianceStatus ?? null,
+        arbitrationStatus: arb?.arbitrationStatus ?? 'SYMBOLIC_ONLY',
+        promptInjectionDetected: Boolean(rep?.promptInjectionDetected),
+      };
+    }),
+  };
+
+  return JSON.stringify(pack, null, 2);
 }

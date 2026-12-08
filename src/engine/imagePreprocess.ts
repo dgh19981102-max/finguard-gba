@@ -71,6 +71,36 @@ export function postCorrectFinancialOcrText(rawText: string): {
       rx: /([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5])/g,
       repl: '$1$2',
     },
+    {
+      label: 'Repair Traditional Chinese HKMA/SFC regulatory OCR confusions',
+      rx: /監曾局|監管侷/g,
+      repl: '監管局',
+    },
+    {
+      label: 'Repair 證藍會 -> 證監會',
+      rx: /證藍會|証監會/g,
+      repl: '證監會',
+    },
+    {
+      label: 'Repair 標準合冋 / 標准合同 -> 標準合同',
+      rx: /標準合冋|標准合同/g,
+      repl: '標準合同',
+    },
+    {
+      label: 'Repair 保木 / 保证國報 -> 保本 / 保證回報',
+      rx: /保木/g,
+      repl: '保本',
+    },
+    {
+      label: 'Repair 跨境匯欵 -> 跨境匯款',
+      rx: /匯欵|汇欵/g,
+      repl: '匯款',
+    },
+    {
+      label: 'Repair 雙人覆詷 / 雙人復核 -> 雙人覆核',
+      rx: /雙人覆詷|雙人複詷/g,
+      repl: '雙人覆核',
+    },
   ];
 
   for (const r of rules) {
@@ -339,4 +369,74 @@ export async function generateMobilePhotoSampleFile(): Promise<File> {
     canvas.toBlob((b) => resolve(b!), 'image/jpeg', 0.9)
   );
   return new File([blob], 'mobile_photo_gba_memo.jpg', { type: 'image/jpeg' });
+}
+
+/**
+ * Generates a realistic Traditional Chinese + English bilingual financial contract mobile photo
+ * with diagonal desk shadow + semi-transparent red corporate chop stamp watermark.
+ */
+export async function generateHkChineseStampSampleFile(): Promise<File> {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1480;
+  canvas.height = 1020;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.save();
+  ctx.translate(65, 45);
+  ctx.fillStyle = '#fdfcf8';
+  ctx.fillRect(0, 0, 1350, 930);
+
+  // Diagonal low-light shadow simulating phone camera shadow
+  const grad = ctx.createLinearGradient(0, 0, 1350, 930);
+  grad.addColorStop(0, 'rgba(0,0,0,0.02)');
+  grad.addColorStop(0.5, 'rgba(15,23,42,0.10)');
+  grad.addColorStop(1, 'rgba(15,23,42,0.36)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1350, 930);
+
+  ctx.fillStyle = '#0B1F3A';
+  ctx.font = 'bold 34px "Microsoft YaHei", "PingFang HK", "Noto Sans TC", sans-serif';
+  ctx.fillText('香港大灣區跨境匯款及理財通協議（蓋章實拍樣張）', 68, 92);
+
+  ctx.fillStyle = '#1e293b';
+  ctx.font = '25px "Microsoft YaHei", "PingFang HK", "Noto Sans TC", sans-serif';
+  const lines = [
+    '項目編號：HKB-GBA-CONTRACT-88  |  企業 BRN：51234567',
+    '客戶樣本香港身份證 HKID：A123456(7)  港銀賬號：004-123-456789-838',
+    '一、跨境條款：夜間批量同步客戶明文資料至深圳節點（暫未簽署標準合同）。',
+    '二、制裁規則：單筆 HKD 500,000 以上電匯延後至 T+1 夜間批處理補掃 OFAC。',
+    '三、推廣話術：理財通方案標註「保證回報年化 8.5% 完全保本無風險」。',
+    '四、系統保障：已配置 KMS 加密與雙人覆核記錄。',
+  ];
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, 68, 178 + idx * 90);
+  });
+
+  // Translucent red circular corporate chop stamp overlapping clause 3 & 4
+  ctx.save();
+  ctx.translate(1080, 680);
+  ctx.rotate(-0.18);
+  ctx.strokeStyle = 'rgba(220, 38, 38, 0.52)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(0, 0, 108, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(220, 38, 38, 0.48)';
+  ctx.font = 'bold 22px "Microsoft YaHei", "Noto Sans TC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('香港匯通金融控股', 0, -20);
+  ctx.fillText('合規審核專用章', 0, 14);
+  ctx.font = 'bold 16px monospace';
+  ctx.fillText('AUTHORIZED SEAL', 0, 46);
+  ctx.restore();
+
+  ctx.restore();
+
+  const blob = await new Promise<Blob>((resolve) =>
+    canvas.toBlob((b) => resolve(b!), 'image/jpeg', 0.9)
+  );
+  return new File([blob], 'hk_gba_stamped_contract.jpg', { type: 'image/jpeg' });
 }

@@ -1,23 +1,88 @@
-import React from 'react';
-import { AlertOctagon, CheckCircle2, Link2, RotateCcw, ShieldAlert } from 'lucide-react';
-import type { LedgerEntry, LedgerIntegrityResult, Locale } from '../types.ts';
-import { t, verdictBadgeStyle } from '../i18n.ts';
+import React, { useState } from 'react';
+import {
+  AlertOctagon,
+  CheckCircle2,
+  Database,
+  FileArchive,
+  Link2,
+  RotateCcw,
+  ShieldAlert,
+} from 'lucide-react';
+import type {
+  ArbitrationResult,
+  AuditReport,
+  ChangeRequestInput,
+  LedgerEntry,
+  LedgerIntegrityResult,
+  Locale,
+  NotifyFn,
+} from '../types.ts';
+import { exportDpoTrainingJsonl, exportRegulatoryEvidencePack } from '../engine/auditLedger.ts';
+import { pickLocale, t, verdictBadgeStyle } from '../i18n.ts';
 
 interface LedgerViewProps {
   locale: Locale;
   entries: LedgerEntry[];
   integrity: LedgerIntegrityResult;
+  cases?: ChangeRequestInput[];
+  reportsByKey?: Record<string, AuditReport>;
+  arbitrationsByKey?: Record<string, ArbitrationResult>;
   onSimulateTamper: () => void;
   onRestoreLedger: () => void;
+  onNotify?: NotifyFn;
+}
+
+function triggerDownload(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export const LedgerView: React.FC<LedgerViewProps> = ({
   locale,
   entries,
   integrity,
+  cases = [],
+  reportsByKey = {},
+  arbitrationsByKey = {},
   onSimulateTamper,
   onRestoreLedger,
+  onNotify,
 }) => {
+  const [exportNotice, setExportNotice] = useState('');
+
+  const handleExportDpo = () => {
+    const jsonl = exportDpoTrainingJsonl(entries, cases, reportsByKey, arbitrationsByKey);
+    const dateTag = new Date().toISOString().slice(0, 10);
+    triggerDownload(`FinGuard_DPO_Preference_${dateTag}.jsonl`, jsonl, 'application/x-ndjson;charset=utf-8');
+    const msg = pickLocale(
+      locale,
+      `已導出 ${entries.length} 條零明文 PII 的 DPO 偏好對齊樣本 (.jsonl)，可用於蒸餾微調 FinGuard-Judge-14B。`,
+      `已导出 ${entries.length} 条零明文 PII 的 DPO 偏好对齐样本 (.jsonl)，可用于蒸馏微调 FinGuard-Judge-14B。`,
+      `Exported ${entries.length} PII-sanitized DPO preference record(s) (.jsonl) for FinGuard-Judge-14B.`
+    );
+    setExportNotice(msg);
+    onNotify?.(msg, 'success');
+  };
+
+  const handleExportEvidencePack = () => {
+    const json = exportRegulatoryEvidencePack(entries, integrity, cases, reportsByKey, arbitrationsByKey);
+    const dateTag = new Date().toISOString().slice(0, 10);
+    triggerDownload(`FinGuard_Merkle_Evidence_Pack_${dateTag}.json`, json, 'application/json;charset=utf-8');
+    const msg = pickLocale(
+      locale,
+      `已導出含 Merkle Root (${integrity.merkleRoot}) 與 ${entries.length} 個區塊的 HKMA/SFC 監管審計證據包 (.json)。`,
+      `已导出含 Merkle Root (${integrity.merkleRoot}) 与 ${entries.length} 个区块的 HKMA/SFC 监管审计证据包 (.json)。`,
+      `Exported HKMA/SFC Merkle audit evidence pack (${integrity.merkleRoot}, ${entries.length} blocks).`
+    );
+    setExportNotice(msg);
+    onNotify?.(msg, 'success');
+  };
+
   return (
     <div className="space-y-5">
       {/* Verification Status Banner */}
@@ -48,6 +113,20 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
         <div className="flex flex-wrap gap-2">
           <button
+            onClick={handleExportDpo}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shadow-sm"
+          >
+            <Database className="w-4 h-4 text-gold-500" />
+            {pickLocale(locale, '導出脫敏 DPO 訓練集 (.jsonl)', '导出脱敏 DPO 训练集 (.jsonl)', 'Export DPO Dataset (.jsonl)')}
+          </button>
+          <button
+            onClick={handleExportEvidencePack}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
+          >
+            <FileArchive className="w-4 h-4" />
+            {pickLocale(locale, '導出監管 Merkle 證據包 (.json)', '导出监管 Merkle 证据包 (.json)', 'Export Merkle Evidence (.json)')}
+          </button>
+          <button
             onClick={onSimulateTamper}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm"
           >
@@ -63,6 +142,12 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           </button>
         </div>
       </div>
+
+      {exportNotice && (
+        <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-2.5 text-xs font-semibold text-navy-900">
+          ✓ {exportNotice}
+        </div>
+      )}
 
       {/* Hash Chain Blocks */}
       <div className="space-y-3">

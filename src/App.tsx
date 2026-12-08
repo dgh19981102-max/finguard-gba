@@ -1,34 +1,48 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowRight,
   ArrowRightLeft,
+  BarChart3,
   BookOpen,
+  CheckCircle2,
   CloudLightning,
+  Command,
   Cpu,
   Globe,
   LayoutDashboard,
   Link2,
+  RotateCcw,
   ScanLine,
+  Search,
   ShieldCheck,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import type {
   ArbitrationResult,
   ChangeRequestInput,
+  CockpitTabId,
   CustomRule,
   LedgerEntry,
   LedgerIntegrityResult,
   Locale,
   MaasConfig,
+  NotifyFn,
   PolicyProfileId,
+  ToastTone,
 } from './types.ts';
 import { DEMO_CASES } from './data/demoCases.ts';
 import { REGULATORY_SOPS } from './data/regulatorySops.ts';
 import { auditFinancialChange } from './engine/complianceEngine.ts';
 import { detectConflict, fuseDualEngineResults } from './engine/arbitrationEngine.ts';
 import {
+  DEFAULT_CF_GATEWAY_URL,
   DEFAULT_MAAS_CONFIG,
+  hydrateSafeMaasConfig,
   runCrossExaminationRound2,
   runSemanticAuditRound1,
+  serializeSafeMaasConfig,
 } from './engine/maasClient.ts';
 import { sanitizePiiForEgress } from './engine/piiFirewall.ts';
 import {
@@ -36,41 +50,126 @@ import {
   createSeedLedger,
   verifyLedgerIntegrity,
 } from './engine/auditLedger.ts';
-import { LOCALE_LABELS, t } from './i18n.ts';
+import { LOCALE_LABELS, pickLocale, t } from './i18n.ts';
 import { ExecutiveHub } from './components/ExecutiveHub.tsx';
 
-const DualEngineCockpit = lazy(() =>
-  import('./components/DualEngineCockpit.tsx').then((m) => ({ default: m.DualEngineCockpit }))
-);
-const PolicyCompilerStudio = lazy(() =>
-  import('./components/PolicyCompilerStudio.tsx').then((m) => ({ default: m.PolicyCompilerStudio }))
-);
-const LedgerView = lazy(() =>
-  import('./components/LedgerView.tsx').then((m) => ({ default: m.LedgerView }))
-);
-const IntegrationsView = lazy(() =>
-  import('./components/IntegrationsView.tsx').then((m) => ({ default: m.IntegrationsView }))
-);
-const LiveGuardrailView = lazy(() =>
-  import('./components/LiveGuardrailView.tsx').then((m) => ({ default: m.LiveGuardrailView }))
-);
-const OmniDocStudio = lazy(() =>
-  import('./components/OmniDocStudio.tsx').then((m) => ({ default: m.OmniDocStudio }))
-);
+const loadDualCockpit = () =>
+  import('./components/DualEngineCockpit.tsx').then((m) => ({ default: m.DualEngineCockpit }));
+const loadPolicyStudio = () =>
+  import('./components/PolicyCompilerStudio.tsx').then((m) => ({ default: m.PolicyCompilerStudio }));
+const loadLedgerView = () =>
+  import('./components/LedgerView.tsx').then((m) => ({ default: m.LedgerView }));
+const loadIntegrationsView = () =>
+  import('./components/IntegrationsView.tsx').then((m) => ({ default: m.IntegrationsView }));
+const loadLiveGuardrail = () =>
+  import('./components/LiveGuardrailView.tsx').then((m) => ({ default: m.LiveGuardrailView }));
+const loadOmniDocStudio = () =>
+  import('./components/OmniDocStudio.tsx').then((m) => ({ default: m.OmniDocStudio }));
+const loadBenchmarkView = () =>
+  import('./components/BenchmarkView.tsx').then((m) => ({ default: m.BenchmarkView }));
 
-type NavTab = 'hub' | 'cockpit' | 'omnidoc' | 'policy' | 'guardrail' | 'ledger' | 'integrate';
+const DualEngineCockpit = lazy(loadDualCockpit);
+const PolicyCompilerStudio = lazy(loadPolicyStudio);
+const LedgerView = lazy(loadLedgerView);
+const IntegrationsView = lazy(loadIntegrationsView);
+const LiveGuardrailView = lazy(loadLiveGuardrail);
+const OmniDocStudio = lazy(loadOmniDocStudio);
+const BenchmarkView = lazy(loadBenchmarkView);
+
+export type NavTab =
+  | 'hub'
+  | 'cockpit'
+  | 'omnidoc'
+  | 'policy'
+  | 'guardrail'
+  | 'ledger'
+  | 'benchmark'
+  | 'integrate';
+
+const STORAGE_PREFIX = 'finguard_gba_v5_';
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${key}`);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(`${STORAGE_PREFIX}${key}`, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota or private-mode restriction
+  }
+}
+
+function clearStorage() {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(STORAGE_PREFIX)) keysToRemove.push(k);
+    }
+    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // Ignore
+  }
+}
+
+interface ToastItem {
+  id: number;
+  message: string;
+  tone: ToastTone;
+}
+
+interface QuickCommandItem {
+  id: string;
+  group: string;
+  title: string;
+  subtitle: string;
+  keywords: string;
+  action: () => void;
+}
 
 export function App() {
-  const [locale, setLocale] = useState<Locale>('zh-HK');
+  const [locale, setLocale] = useState<Locale>(() => readStorage<Locale>('locale', 'zh-HK'));
   const [activeNav, setActiveNav] = useState<NavTab>('hub');
-  const [cases, setCases] = useState<ChangeRequestInput[]>(DEMO_CASES);
+  const [cases, setCases] = useState<ChangeRequestInput[]>(() => {
+    const customAdded = readStorage<ChangeRequestInput[]>('customCases', []);
+    return Array.isArray(customAdded) && customAdded.length > 0
+      ? [...customAdded, ...DEMO_CASES]
+      : DEMO_CASES;
+  });
   const [selectedKey, setSelectedKey] = useState<string>('HKB-2026-004');
-  const [policyProfile, setPolicyProfile] = useState<PolicyProfileId>('standard');
-  const [customRules, setCustomRules] = useState<CustomRule[]>([]);
-  const [maasConfig, setMaasConfig] = useState<MaasConfig>(DEFAULT_MAAS_CONFIG);
+  const [cockpitTabHint, setCockpitTabHint] = useState<{ tab: CockpitTabId; seq: number } | undefined>(
+    undefined
+  );
+  const [policyProfile, setPolicyProfile] = useState<PolicyProfileId>(() =>
+    readStorage<PolicyProfileId>('profile', 'standard')
+  );
+  const [customRules, setCustomRules] = useState<CustomRule[]>(() =>
+    readStorage<CustomRule[]>('customRules', [])
+  );
+  const [maasConfig, setMaasConfig] = useState<MaasConfig>(() =>
+    hydrateSafeMaasConfig(readStorage<Partial<MaasConfig> | null>('maasConfig', null))
+  );
+  const [tourDismissed, setTourDismissed] = useState<boolean>(() =>
+    readStorage<boolean>('tourDismissed', false)
+  );
+
   const [arbitrationsByKey, setArbitrationsByKey] = useState<Record<string, ArbitrationResult>>({});
   const [isRunningAudit, setIsRunningAudit] = useState(false);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
+
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
+  const [cmdCursor, setCmdCursor] = useState(0);
+  const cmdInputRef = useRef<HTMLInputElement | null>(null);
+  const autoAuditingKeyRef = useRef<string | null>(null);
 
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
   const [ledgerIntegrity, setLedgerIntegrity] = useState<LedgerIntegrityResult>({
@@ -80,6 +179,118 @@ export function App() {
     latestHash: 'GENESIS',
     merkleRoot: 'GENESIS_MERKLE',
   });
+
+  const notify: NotifyFn = useCallback((message, tone = 'success') => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 2800);
+  }, []);
+
+  // Auto-unlock Cyberport judge live gateway via transient URL query ?judge=<CODE>
+  // Never persists passcode to localStorage and scrubs query parameter from URL bar immediately.
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      const judgeCode = url.searchParams.get('judge')?.trim();
+      if (!judgeCode) return;
+
+      const overrideGw = url.searchParams.get('gw')?.trim();
+      const targetGw = overrideGw || DEFAULT_CF_GATEWAY_URL;
+
+      url.searchParams.delete('judge');
+      url.searchParams.delete('gw');
+      const cleaned = `${url.pathname}${url.search ? url.search : ''}${url.hash}`;
+      window.history.replaceState({}, '', cleaned);
+
+      if (!targetGw) return;
+
+      setMaasConfig((prev) => ({
+        ...prev,
+        mode: 'cf-gateway',
+        gatewayUrl: targetGw,
+        gatewayPasscode: judgeCode,
+        model: 'GLM-5.2',
+        enableTieredRouting: true,
+      }));
+      notify(
+        pickLocale(
+          locale,
+          '評委專屬實時算力通道已自動解鎖（CF Worker · GLM-5.2 免 Key 護欄版）',
+          '评委专属实时算力通道已自动解锁（CF Worker · GLM-5.2 免 Key 护栏版）',
+          'Cyberport judge live SCNet gateway unlocked (CF Worker · GLM-5.2)'
+        ),
+        'success'
+      );
+    } catch {
+      // Ignore malformed URL context
+    }
+    // Intentionally run once on mount to handle incoming judge link
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Safe localStorage persistence (NEVER stores apiKey or gatewayPasscode)
+  useEffect(() => {
+    writeStorage('locale', locale);
+  }, [locale]);
+
+  useEffect(() => {
+    writeStorage('profile', policyProfile);
+  }, [policyProfile]);
+
+  useEffect(() => {
+    writeStorage('customRules', customRules);
+  }, [customRules]);
+
+  useEffect(() => {
+    const demoKeys = new Set(DEMO_CASES.map((d) => d.key));
+    const userAdded = cases.filter((c) => !demoKeys.has(c.key));
+    writeStorage('customCases', userAdded);
+  }, [cases]);
+
+  useEffect(() => {
+    writeStorage('maasConfig', serializeSafeMaasConfig(maasConfig));
+  }, [maasConfig]);
+
+  useEffect(() => {
+    writeStorage('tourDismissed', tourDismissed);
+  }, [tourDismissed]);
+
+  // Idle silent chunk prefetching 700ms after first paint for 0ms instant tab switches
+  useEffect(() => {
+    const timers: number[] = [];
+    const loaders = [
+      loadDualCockpit,
+      loadBenchmarkView,
+      loadOmniDocStudio,
+      loadPolicyStudio,
+      loadLiveGuardrail,
+      loadLedgerView,
+      loadIntegrationsView,
+    ];
+    const startWarmup = () => {
+      loaders.forEach((fn, idx) => {
+        const id = window.setTimeout(() => {
+          fn().catch(() => {});
+        }, idx * 140);
+        timers.push(id);
+      });
+    };
+
+    const bootId = window.setTimeout(() => {
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void) => number })
+        .requestIdleCallback;
+      if (typeof ric === 'function') {
+        ric(startWarmup);
+      } else {
+        startWarmup();
+      }
+    }, 700);
+    timers.push(bootId);
+
+    return () => timers.forEach((id) => window.clearTimeout(id));
+  }, []);
 
   // Deterministic 8-domain audit computed live whenever cases, strictness profile, or compiled rules change
   const reportsByKey = useMemo(() => {
@@ -107,25 +318,74 @@ export function App() {
     verifyLedgerIntegrity(ledgerEntries).then(setLedgerIntegrity);
   }, [ledgerEntries]);
 
-  const executeDualAuditForCase = async (target: ChangeRequestInput): Promise<ArbitrationResult> => {
-    const ruleReport = auditFinancialChange(target, REGULATORY_SOPS, {
-      policyProfile,
-      customRules,
-    });
-    const piiGuard = sanitizePiiForEgress(`${target.summary}\n${target.description}`);
-    const { round1 } = await runSemanticAuditRound1(target, REGULATORY_SOPS, customRules, maasConfig);
-    const conflict = detectConflict(ruleReport, round1);
-    const round2 = conflict.hasConflict
-      ? await runCrossExaminationRound2(target, ruleReport, round1, conflict, maasConfig)
-      : null;
-    return fuseDualEngineResults(ruleReport, round1, round2, piiGuard, { policyProfile });
-  };
+  const executeDualAuditForCase = useCallback(
+    async (target: ChangeRequestInput): Promise<ArbitrationResult> => {
+      const ruleReport = auditFinancialChange(target, REGULATORY_SOPS, {
+        policyProfile,
+        customRules,
+      });
+      const piiGuard = sanitizePiiForEgress(`${target.summary}\n${target.description}`);
+      const { round1 } = await runSemanticAuditRound1(target, REGULATORY_SOPS, customRules, maasConfig);
+      const conflict = detectConflict(ruleReport, round1);
+      const round2 = conflict.hasConflict
+        ? await runCrossExaminationRound2(target, ruleReport, round1, conflict, maasConfig)
+        : null;
+      return fuseDualEngineResults(ruleReport, round1, round2, piiGuard, { policyProfile });
+    },
+    [policyProfile, customRules, maasConfig]
+  );
+
+  // Auto-run lightweight dual-engine preview when entering Cockpit in Zero-Key Sandbox mode
+  useEffect(() => {
+    if (activeNav !== 'cockpit') return;
+    if (maasConfig.mode !== 'offline-sandbox') return;
+    if (arbitrationsByKey[selectedKey]) return;
+    if (autoAuditingKeyRef.current === selectedKey) return;
+    const target = cases.find((c) => c.key === selectedKey);
+    if (!target) return;
+
+    autoAuditingKeyRef.current = selectedKey;
+    setIsRunningAudit(true);
+    executeDualAuditForCase(target)
+      .then((res) => {
+        setArbitrationsByKey((prev) => ({ ...prev, [target.key]: res }));
+      })
+      .finally(() => {
+        autoAuditingKeyRef.current = null;
+        setIsRunningAudit(false);
+      });
+  }, [activeNav, selectedKey, maasConfig.mode, arbitrationsByKey, cases, executeDualAuditForCase]);
+
+  const navigateTo = useCallback((nav: NavTab) => {
+    setActiveNav(nav);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleSelectCase = useCallback(
+    (key: string, tabHint?: CockpitTabId) => {
+      setSelectedKey(key);
+      if (tabHint) {
+        setCockpitTabHint({ tab: tabHint, seq: Date.now() });
+      }
+      navigateTo('cockpit');
+    },
+    [navigateTo]
+  );
 
   const handleRunSingleDualAudit = async (target: ChangeRequestInput) => {
     setIsRunningAudit(true);
     try {
       const result = await executeDualAuditForCase(target);
       setArbitrationsByKey((prev) => ({ ...prev, [target.key]: result }));
+      notify(
+        pickLocale(
+          locale,
+          `${target.key} 完成 5-Agent 雙引擎仲裁：${result.finalVerdict} (${result.fusedScore}/100)`,
+          `${target.key} 完成 5-Agent 双引擎仲裁：${result.finalVerdict} (${result.fusedScore}/100)`,
+          `${target.key} 5-Agent audit finished: ${result.finalVerdict} (${result.fusedScore}/100)`
+        ),
+        result.finalVerdict === 'PASS' ? 'success' : 'info'
+      );
     } finally {
       setIsRunningAudit(false);
     }
@@ -140,6 +400,15 @@ export function App() {
       const nextMap: Record<string, ArbitrationResult> = {};
       for (const [k, res] of entries) nextMap[k] = res;
       setArbitrationsByKey(nextMap);
+      notify(
+        pickLocale(
+          locale,
+          `全量 ${cases.length} 筆金融變更已完成 5-Agent 多智能體雙引擎仲裁`,
+          `全量 ${cases.length} 笔金融变更已完成 5-Agent 多智能体双引擎仲裁`,
+          `All ${cases.length} change requests audited via 5-Agent Neuro-Symbolic engine`
+        ),
+        'success'
+      );
     } finally {
       setIsBatchRunning(false);
     }
@@ -163,6 +432,15 @@ export function App() {
       source: 'four-eyes-gate',
     });
     setLedgerEntries(updated);
+    notify(
+      pickLocale(
+        locale,
+        `${payload.issueKey} 已寫入 SHA-256 防篡改賬本 (${payload.decision})`,
+        `${payload.issueKey} 已写入 SHA-256 防篡改账本 (${payload.decision})`,
+        `${payload.issueKey} sealed to SHA-256 ledger (${payload.decision})`
+      ),
+      payload.decision === 'APPROVED' ? 'success' : 'warn'
+    );
   };
 
   const handleSimulateTamper = () => {
@@ -178,11 +456,52 @@ export function App() {
           : item
       )
     );
+    notify(
+      pickLocale(
+        locale,
+        '已模擬篡改區塊鏈內容：Web Crypto 校驗已實時標紅斷鏈區塊',
+        '已模拟篡改区块链内容：Web Crypto 校验已实时标红断链区块',
+        'Simulated tamper injected: Web Crypto flagged broken SHA-256 block'
+      ),
+      'warn'
+    );
   };
 
   const handleRestoreLedger = async () => {
     const fresh = await createSeedLedger();
     setLedgerEntries(fresh);
+    notify(
+      pickLocale(
+        locale,
+        '已恢復可信 SHA-256 創世鏈條，Merkle Root 驗簽通過',
+        '已恢复可信 SHA-256 创世链条，Merkle Root 验签通过',
+        'Verified SHA-256 genesis ledger restored'
+      ),
+      'success'
+    );
+  };
+
+  const handleResetDemoState = async () => {
+    clearStorage();
+    setPolicyProfile('standard');
+    setCustomRules([]);
+    setCases(DEMO_CASES);
+    setSelectedKey('HKB-2026-004');
+    setArbitrationsByKey({});
+    setTourDismissed(false);
+    setMaasConfig({ ...DEFAULT_MAAS_CONFIG });
+    const fresh = await createSeedLedger();
+    setLedgerEntries(fresh);
+    navigateTo('hub');
+    notify(
+      pickLocale(
+        locale,
+        '已重置全部演示狀態、規則庫與 SHA-256 賬本至出廠最佳狀態',
+        '已重置全部演示状态、规则库与 SHA-256 账本至出厂最佳状态',
+        'Demo workspace, custom rules, and SHA-256 ledger restored to clean defaults'
+      ),
+      'info'
+    );
   };
 
   const handleApplyRemediation = async (issueKey: string, appendedPatch: string) => {
@@ -198,6 +517,15 @@ export function App() {
     try {
       const result = await executeDualAuditForCase(updatedCase);
       setArbitrationsByKey((prev) => ({ ...prev, [issueKey]: result }));
+      notify(
+        pickLocale(
+          locale,
+          `已套用整改補丁並重跑複審：${result.finalVerdict} (${result.fusedScore}/100)`,
+          `已套用整改补丁并重跑复审：${result.finalVerdict} (${result.fusedScore}/100)`,
+          `Remediation applied & re-audited: ${result.finalVerdict} (${result.fusedScore}/100)`
+        ),
+        result.finalVerdict === 'PASS' ? 'success' : 'info'
+      );
     } finally {
       setIsRunningAudit(false);
     }
@@ -206,7 +534,7 @@ export function App() {
   const handleSendOmniDocToCockpit = async (created: ChangeRequestInput) => {
     setCases((prev) => [created, ...prev]);
     setSelectedKey(created.key);
-    setActiveNav('cockpit');
+    navigateTo('cockpit');
     await handleRunSingleDualAudit(created);
   };
 
@@ -217,8 +545,106 @@ export function App() {
     { id: 'policy', label: t(locale, 'navPolicy'), icon: <BookOpen className="w-4 h-4" /> },
     { id: 'guardrail', label: t(locale, 'navGuardrail'), icon: <ArrowRightLeft className="w-4 h-4" /> },
     { id: 'ledger', label: t(locale, 'navLedger'), icon: <Link2 className="w-4 h-4" /> },
+    { id: 'benchmark', label: t(locale, 'navBenchmark'), icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'integrate', label: t(locale, 'navIntegrate'), icon: <CloudLightning className="w-4 h-4" /> },
   ];
+
+  // Global Ctrl+K / Cmd+K quick-command palette
+  const allCommands = useMemo<QuickCommandItem[]>(() => {
+    const navCmds: QuickCommandItem[] = navItems.map((n) => ({
+      id: `nav-${n.id}`,
+      group: pickLocale(locale, '功能模塊', '功能模块', 'Workspaces'),
+      title: n.label,
+      subtitle: pickLocale(locale, '切換至此工作區', '切换至此工作区', 'Switch workspace view'),
+      keywords: `${n.id} ${n.label}`,
+      action: () => navigateTo(n.id),
+    }));
+
+    const caseCmds: QuickCommandItem[] = cases.map((c) => ({
+      id: `case-${c.key}`,
+      group: pickLocale(locale, '金融變更工單', '金融变更工单', 'Change Requests'),
+      title: `${c.key} — ${locale === 'en' ? c.summaryEn || c.summary : c.summary}`,
+      subtitle: `${c.systemName || 'HKMA'} · ${reportsByKey[c.key]?.complianceStatus || ''}`,
+      keywords: `${c.key} ${c.summary} ${c.summaryEn || ''} ${c.systemName || ''} ${c.jurisdiction || ''}`,
+      action: () => handleSelectCase(c.key),
+    }));
+
+    const quickActions: QuickCommandItem[] = [
+      {
+        id: 'act-run-all',
+        group: pickLocale(locale, '快捷動作', '快捷动作', 'Quick Actions'),
+        title: t(locale, 'runAllDualBtn'),
+        subtitle: pickLocale(locale, '一鍵壓測全部纳管變更', '一键压测全部纳管变更', 'Audit all governed cases'),
+        keywords: 'batch audit run all 压测 批量',
+        action: () => {
+          navigateTo('hub');
+          handleRunAllDual();
+        },
+      },
+      {
+        id: 'act-redteam',
+        group: pickLocale(locale, '快捷動作', '快捷动作', 'Quick Actions'),
+        title: pickLocale(
+          locale,
+          '直達紅隊反注入壓測 (HKB-2026-005)',
+          '直达红队反注入压测 (HKB-2026-005)',
+          'Open Red-Team Anti-Injection Stress Test (HKB-2026-005)'
+        ),
+        subtitle: 'Prompt Injection + PII Egress Firewall',
+        keywords: 'red team injection override pii 紅隊 注入',
+        action: () => handleSelectCase('HKB-2026-005', 'redteam'),
+      },
+      {
+        id: 'act-reset',
+        group: pickLocale(locale, '快捷動作', '快捷动作', 'Quick Actions'),
+        title: t(locale, 'resetDemoBtn'),
+        subtitle: pickLocale(locale, '清空緩存並恢復出廠演示數據', '清空缓存并恢复出厂演示数据', 'Restore defaults'),
+        keywords: 'reset demo 重置 恢复',
+        action: () => {
+          handleResetDemoState();
+        },
+      },
+    ];
+
+    return [...quickActions, ...navCmds, ...caseCmds];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale, cases, reportsByKey]);
+
+  const filteredCommands = useMemo(() => {
+    const q = cmdQuery.trim().toLowerCase();
+    if (!q) return allCommands.slice(0, 12);
+    return allCommands.filter((c) => `${c.title} ${c.subtitle} ${c.keywords}`.toLowerCase().includes(q)).slice(0, 14);
+  }, [allCommands, cmdQuery]);
+
+  useEffect(() => {
+    setCmdCursor(0);
+  }, [cmdQuery, cmdOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && cmdOpen) {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cmdOpen]);
+
+  useEffect(() => {
+    if (cmdOpen) {
+      setCmdQuery('');
+      window.setTimeout(() => cmdInputRef.current?.focus(), 20);
+    }
+  }, [cmdOpen]);
+
+  const runSelectedCommand = (item: QuickCommandItem | undefined) => {
+    if (!item) return;
+    setCmdOpen(false);
+    item.action();
+  };
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -246,7 +672,7 @@ export function App() {
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveNav(item.id)}
+                onClick={() => navigateTo(item.id)}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
                   active
                     ? 'bg-gold-500 text-navy-950 shadow-sm'
@@ -261,11 +687,19 @@ export function App() {
         </nav>
 
         <div className="p-4 m-4 rounded-xl bg-navy-900 border border-navy-800 text-[11px] space-y-1.5 text-slate-300">
-          <div className="font-bold text-gold-500">4-Agent Neuro-Symbolic Architecture</div>
+          <div className="font-bold text-gold-500">5-Agent Neuro-Symbolic Architecture</div>
           <div>• Agent 0: Zero-Egress PII Firewall</div>
-          <div>• Agent 1: 8-Domain Symbolic (45%)</div>
-          <div>• Agent 2: SCNet / Neural Auditor (55%)</div>
-          <div>• Agent 3: Round-2 Judge & SHA-256</div>
+          <div>• Agent 1: L1 Symbolic Gate (45% · &lt;2ms)</div>
+          <div>• Agent 2: L2 SCNet Reasoning (55%)</div>
+          <div>• Agent 3: L3 Heterogeneous Arbiter</div>
+          <div>• Agent 4: Policy Compiler &amp; Merkle Gate</div>
+          <button
+            onClick={handleResetDemoState}
+            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-navy-950 hover:bg-navy-800 border border-navy-700 text-slate-300 hover:text-white text-[11px] font-semibold transition"
+          >
+            <RotateCcw className="w-3 h-3" />
+            {t(locale, 'resetDemoBtn')}
+          </button>
         </div>
       </aside>
 
@@ -278,16 +712,30 @@ export function App() {
             <p className="text-xs text-slate-500">{t(locale, 'brandSub')}</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={() => setCmdOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+              title="Ctrl+K / Cmd+K"
+            >
+              <Command className="w-3.5 h-3.5 text-navy-800" />
+              <span className="hidden sm:inline">{t(locale, 'quickJumpBtn')}</span>
+              <span className="sm:hidden">Ctrl+K</span>
+            </button>
+
             <span
               className={`px-3 py-1 rounded-full text-xs font-semibold border ${
                 maasConfig.mode === 'offline-sandbox'
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : maasConfig.mode === 'cf-gateway'
+                  ? 'bg-purple-50 text-purple-700 border-purple-200'
                   : 'bg-blue-50 text-blue-700 border-blue-200'
               }`}
             >
               {maasConfig.mode === 'offline-sandbox'
                 ? t(locale, 'modeBadgeSandbox')
+                : maasConfig.mode === 'cf-gateway'
+                ? t(locale, 'modeBadgeGateway')
                 : t(locale, 'modeBadgeLive')}
             </span>
 
@@ -315,7 +763,7 @@ export function App() {
           {navItems.map((item) => (
             <button
               key={item.id}
-              onClick={() => setActiveNav(item.id)}
+              onClick={() => navigateTo(item.id)}
               className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
                 activeNav === item.id ? 'bg-navy-900 text-white' : 'bg-slate-100 text-slate-700'
               }`}
@@ -330,93 +778,244 @@ export function App() {
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
           <Suspense
             fallback={
-              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm font-semibold text-slate-500">
-                Loading FinGuard GBA Workspace...
+              <div className="space-y-4 animate-pulse">
+                <div className="h-24 rounded-2xl bg-slate-200/80" />
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="h-32 rounded-2xl bg-slate-200/70" />
+                  <div className="h-32 rounded-2xl bg-slate-200/70" />
+                  <div className="h-32 rounded-2xl bg-slate-200/70" />
+                </div>
+                <div className="h-64 rounded-2xl bg-slate-200/60" />
               </div>
             }
           >
-            {activeNav === 'hub' && (
-              <ExecutiveHub
-                locale={locale}
-                cases={cases}
-                reportsByKey={reportsByKey}
-                arbitrationsByKey={arbitrationsByKey}
-                policyProfile={policyProfile}
-                onChangeProfile={setPolicyProfile}
-                ledgerIntegrity={ledgerIntegrity}
-                onSelectCase={(key) => {
-                  setSelectedKey(key);
-                  setActiveNav('cockpit');
-                }}
-                onRunAllDual={handleRunAllDual}
-                isBatchRunning={isBatchRunning}
-                onAddCase={(newCase) => setCases((prev) => [newCase, ...prev])}
-              />
-            )}
+            <div key={activeNav} className="fg-page-enter">
+              {activeNav === 'hub' && (
+                <ExecutiveHub
+                  locale={locale}
+                  cases={cases}
+                  reportsByKey={reportsByKey}
+                  arbitrationsByKey={arbitrationsByKey}
+                  policyProfile={policyProfile}
+                  onChangeProfile={setPolicyProfile}
+                  ledgerIntegrity={ledgerIntegrity}
+                  onSelectCase={handleSelectCase}
+                  onRunAllDual={handleRunAllDual}
+                  isBatchRunning={isBatchRunning}
+                  onAddCase={(newCase) => {
+                    setCases((prev) => [newCase, ...prev]);
+                    notify(
+                      pickLocale(
+                        locale,
+                        `已納管新金融變更 ${newCase.key} 并完成 8 域初審`,
+                        `已纳管新金融变更 ${newCase.key} 并完成 8 域初审`,
+                        `Enrolled ${newCase.key} and completed 8-domain audit`
+                      ),
+                      'success'
+                    );
+                  }}
+                  onJumpNav={navigateTo}
+                  tourDismissed={tourDismissed}
+                  onDismissTour={() => setTourDismissed(true)}
+                  onNotify={notify}
+                />
+              )}
 
-            {activeNav === 'cockpit' && (
-              <DualEngineCockpit
-                locale={locale}
-                cases={cases}
-                selectedKey={selectedKey}
-                onSelectKey={setSelectedKey}
-                reportsByKey={reportsByKey}
-                arbitrationsByKey={arbitrationsByKey}
-                customRules={customRules}
-                sopDocs={REGULATORY_SOPS}
-                policyProfile={policyProfile}
-                ledgerEntries={ledgerEntries}
-                isRunningAudit={isRunningAudit}
-                onRunDualAudit={handleRunSingleDualAudit}
-                onApplyRemediation={handleApplyRemediation}
-                onRecordDecision={handleRecordDecision}
-              />
-            )}
+              {activeNav === 'cockpit' && (
+                <DualEngineCockpit
+                  locale={locale}
+                  cases={cases}
+                  selectedKey={selectedKey}
+                  onSelectKey={setSelectedKey}
+                  reportsByKey={reportsByKey}
+                  arbitrationsByKey={arbitrationsByKey}
+                  customRules={customRules}
+                  sopDocs={REGULATORY_SOPS}
+                  policyProfile={policyProfile}
+                  ledgerEntries={ledgerEntries}
+                  isRunningAudit={isRunningAudit}
+                  initialTabHint={cockpitTabHint}
+                  onRunDualAudit={handleRunSingleDualAudit}
+                  onApplyRemediation={handleApplyRemediation}
+                  onRecordDecision={handleRecordDecision}
+                  onNotify={notify}
+                />
+              )}
 
-            {activeNav === 'omnidoc' && (
-              <OmniDocStudio
-                locale={locale}
-                maasConfig={maasConfig}
-                onSendToCockpit={handleSendOmniDocToCockpit}
-              />
-            )}
+              {activeNav === 'omnidoc' && (
+                <OmniDocStudio
+                  locale={locale}
+                  maasConfig={maasConfig}
+                  onSendToCockpit={handleSendOmniDocToCockpit}
+                  onNotify={notify}
+                />
+              )}
 
-            {activeNav === 'policy' && (
-              <PolicyCompilerStudio
-                locale={locale}
-                sopDocs={REGULATORY_SOPS}
-                cases={cases}
-                customRules={customRules}
-                policyProfile={policyProfile}
-                maasConfig={maasConfig}
-                onPublishRules={(newRules) => setCustomRules((prev) => [...newRules, ...prev])}
-                onDeleteRule={(id) => setCustomRules((prev) => prev.filter((r) => r.id !== id))}
-              />
-            )}
+              {activeNav === 'policy' && (
+                <PolicyCompilerStudio
+                  locale={locale}
+                  sopDocs={REGULATORY_SOPS}
+                  cases={cases}
+                  customRules={customRules}
+                  policyProfile={policyProfile}
+                  maasConfig={maasConfig}
+                  onPublishRules={(newRules) => {
+                    setCustomRules((prev) => [...newRules, ...prev]);
+                    notify(
+                      pickLocale(
+                        locale,
+                        `已發布 ${newRules.length} 條新規則至 8 域實時審計引擎`,
+                        `已发布 ${newRules.length} 条新规则至 8 域实时审计引擎`,
+                        `Published ${newRules.length} rule(s) to live 8-Domain engine`
+                      ),
+                      'success'
+                    );
+                  }}
+                  onDeleteRule={(id) => setCustomRules((prev) => prev.filter((r) => r.id !== id))}
+                />
+              )}
 
-            {activeNav === 'guardrail' && <LiveGuardrailView locale={locale} />}
+              {activeNav === 'guardrail' && <LiveGuardrailView locale={locale} />}
 
-            {activeNav === 'ledger' && (
-              <LedgerView
-                locale={locale}
-                entries={ledgerEntries}
-                integrity={ledgerIntegrity}
-                onSimulateTamper={handleSimulateTamper}
-                onRestoreLedger={handleRestoreLedger}
-              />
-            )}
+              {activeNav === 'ledger' && (
+                <LedgerView
+                  locale={locale}
+                  entries={ledgerEntries}
+                  integrity={ledgerIntegrity}
+                  cases={cases}
+                  reportsByKey={reportsByKey}
+                  arbitrationsByKey={arbitrationsByKey}
+                  onSimulateTamper={handleSimulateTamper}
+                  onRestoreLedger={handleRestoreLedger}
+                  onNotify={notify}
+                />
+              )}
 
-            {activeNav === 'integrate' && (
-              <IntegrationsView
-                locale={locale}
-                config={maasConfig}
-                ledgerEntries={ledgerEntries}
-                onChangeConfig={setMaasConfig}
-              />
-            )}
+              {activeNav === 'benchmark' && <BenchmarkView locale={locale} />}
+
+              {activeNav === 'integrate' && (
+                <IntegrationsView
+                  locale={locale}
+                  config={maasConfig}
+                  ledgerEntries={ledgerEntries}
+                  onChangeConfig={setMaasConfig}
+                  onNotify={notify}
+                />
+              )}
+            </div>
           </Suspense>
         </main>
       </div>
+
+      {/* Ctrl+K Quick Command Palette */}
+      {cmdOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-sm flex items-start justify-center pt-20 p-4"
+          onClick={() => setCmdOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full overflow-hidden fg-toast-enter"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                ref={cmdInputRef}
+                value={cmdQuery}
+                onChange={(e) => setCmdQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setCmdCursor((i) => Math.min(filteredCommands.length - 1, i + 1));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setCmdCursor((i) => Math.max(0, i - 1));
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    runSelectedCommand(filteredCommands[cmdCursor]);
+                  }
+                }}
+                placeholder={pickLocale(
+                  locale,
+                  '搜尋工單編號、監管域、功能模塊或快捷動作...',
+                  '搜索工单编号、监管域、功能模块或快捷动作...',
+                  'Search ticket IDs, workspaces, or quick actions...'
+                )}
+                className="flex-1 text-sm outline-none text-slate-900 placeholder:text-slate-400"
+              />
+              <button
+                onClick={() => setCmdOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+              {filteredCommands.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  {pickLocale(locale, '沒有匹配的工單或模塊', '没有匹配的工单或模块', 'No matching results')}
+                </div>
+              ) : (
+                filteredCommands.map((cmd, idx) => (
+                  <button
+                    key={cmd.id}
+                    onClick={() => runSelectedCommand(cmd)}
+                    onMouseEnter={() => setCmdCursor(idx)}
+                    className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 transition ${
+                      idx === cmdCursor ? 'bg-navy-900 text-white' : 'hover:bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-bold uppercase tracking-wider opacity-70">
+                        {cmd.group}
+                      </div>
+                      <div className="text-xs font-bold truncate">{cmd.title}</div>
+                      <div className="text-[11px] opacity-75 truncate">{cmd.subtitle}</div>
+                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                  </button>
+                ))
+              )}
+            </div>
+            <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500 font-mono">
+              <span>↑↓ Navigate · ↵ Select · ESC Close</span>
+              <span className="inline-flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-gold-600" />
+                FinGuard Command
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Global Toast Notifications */}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`pointer-events-auto fg-toast-enter flex items-center gap-2.5 px-4 py-2.5 rounded-xl border shadow-lg text-xs font-semibold ${
+                toast.tone === 'warn'
+                  ? 'bg-rose-950 text-rose-100 border-rose-700'
+                  : toast.tone === 'info'
+                  ? 'bg-navy-950 text-white border-navy-700'
+                  : 'bg-emerald-950 text-emerald-50 border-emerald-700'
+              }`}
+            >
+              <CheckCircle2
+                className={`w-4 h-4 shrink-0 ${
+                  toast.tone === 'warn'
+                    ? 'text-rose-400'
+                    : toast.tone === 'info'
+                    ? 'text-gold-500'
+                    : 'text-emerald-400'
+                }`}
+              />
+              <span>{toast.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

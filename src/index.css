@@ -6,6 +6,46 @@
   body {
     font-family: "Microsoft YaHei UI", "PingFang HK", "Noto Sans TC", "Noto Sans SC", system-ui, -apple-system, sans-serif;
   }
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes fgFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fgToastSlide {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.fg-page-enter {
+  animation: fgFadeSlide 160ms ease-out both;
+}
+
+.fg-toast-enter {
+  animation: fgToastSlide 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-page-enter,
+  .fg-toast-enter {
+    animation: none !important;
+  }
 }
 
 ::-webkit-scrollbar {

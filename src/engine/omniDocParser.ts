@@ -5,6 +5,7 @@ import type {
   OmniDocParseResult,
 } from '../types.ts';
 import { postCorrectFinancialOcrText, preprocessDocumentImage } from './imagePreprocess.ts';
+import { correctOcrTextWithLlm } from './maasClient.ts';
 
 function stripHtmlAndEmail(raw: string, ext: string): string {
   if (ext === 'html' || ext === 'htm' || ext === 'xml') {
@@ -23,35 +24,6 @@ function stripHtmlAndEmail(raw: string, ext: string): string {
     return `${subjectMatch ? `Subject: ${subjectMatch[1]}\n\n` : ''}${body || raw}`.trim();
   }
   return raw;
-}
-
-async function runVisionVlmOcr(dataUrl: string, config: MaasConfig): Promise<string> {
-  const res = await fetch(config.endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: config.model,
-      max_tokens: 1800,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: 'Transcribe EVERY word, number, HKID, bank account, and clause from this financial document photo accurately in original Chinese/English without omitting anything.',
-            },
-            { type: 'image_url', image_url: { url: dataUrl } },
-          ],
-        },
-      ],
-    }),
-  });
-  if (!res.ok) throw new Error(`Vision API HTTP ${res.status}`);
-  const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-  return data?.choices?.[0]?.message?.content || '';
 }
 
 async function runTesseractOcr(
@@ -267,6 +239,7 @@ export async function parseAnyFinancialFile(
   }
 
   // 5. Mobile Camera Photos & Images (.jpg, .png, .webp, .bmp)
+  // Strict Zero-Egress Pipeline: Browser Canvas + Tesseract OCR -> Agent 0 PII Redaction -> Optional SCNet LLM Text Repair
   if (isImage) {
     options.onProgress?.(12, 'Running shadow removal & adaptive sharpening...');
     const pre = await preprocessDocumentImage(file, {
@@ -274,43 +247,46 @@ export async function parseAnyFinancialFile(
       rotationDeg: options.rotationDeg || 0,
     });
 
-    let rawText = '';
-    let confidence = 90;
-    let parserUsed = 'Canvas Shadow-Removal + Tesseract Privacy OCR';
+    const ocr = await runTesseractOcr(
+      pre.processedDataUrl,
+      options.ocrLang || 'chi_tra+eng',
+      options.onProgress
+    );
+    const rawText = ocr.text;
+    const confidence = ocr.confidence;
+    let parserUsed = 'Canvas Shadow-Removal + Local Tesseract Privacy OCR';
 
-    if (options.useVisionVlm && options.maasConfig?.apiKey?.trim()) {
-      try {
-        options.onProgress?.(45, `Calling Vision VLM (${options.maasConfig.model})...`);
-        rawText = await runVisionVlmOcr(pre.processedDataUrl, options.maasConfig);
-        confidence = 97;
-        parserUsed = `Canvas Enhancement + ${options.maasConfig.model} Vision VLM`;
-      } catch {
-        const fallback = await runTesseractOcr(
-          pre.processedDataUrl,
-          options.ocrLang || 'chi_tra+eng',
-          options.onProgress
-        );
-        rawText = fallback.text;
-        confidence = fallback.confidence;
+    const localPost = postCorrectFinancialOcrText(rawText);
+    let finalCorrectedText = localPost.correctedText;
+    const correctionsApplied = [...localPost.correctionsApplied];
+    let llmCorrectionApplied = false;
+    let llmCorrectionModel: string | undefined;
+    let llmStructuredSummary: string | undefined;
+    let piiMaskedBeforeLlm = 0;
+
+    if (options.useVisionVlm && options.maasConfig) {
+      options.onProgress?.(96, 'Masking PII locally & running Zero-Egress SCNet OCR repair...');
+      const llmRepair = await correctOcrTextWithLlm(localPost.correctedText, options.maasConfig);
+      piiMaskedBeforeLlm = llmRepair.piiMaskedBeforeLlm;
+      llmStructuredSummary = llmRepair.structuredSummary;
+      llmCorrectionModel = llmRepair.modelUsed;
+      llmCorrectionApplied = llmRepair.llmApplied;
+      if (llmRepair.llmApplied && llmRepair.correctedText) {
+        finalCorrectedText = llmRepair.correctedText;
+        correctionsApplied.push(`SCNet Zero-Egress LLM Repair (${llmRepair.modelUsed})`);
+        parserUsed = `Canvas + Local OCR + Zero-Egress SCNet Repair (${llmRepair.modelUsed})`;
+      } else {
+        correctionsApplied.push(`Local Zero-Egress Structural Summary (Masked ${piiMaskedBeforeLlm} PII)`);
       }
-    } else {
-      const ocr = await runTesseractOcr(
-        pre.processedDataUrl,
-        options.ocrLang || 'chi_tra+eng',
-        options.onProgress
-      );
-      rawText = ocr.text;
-      confidence = ocr.confidence;
     }
 
-    const { correctedText, correctionsApplied } = postCorrectFinancialOcrText(rawText);
     options.onProgress?.(100, 'Completed');
     return {
       fileName,
       fileType: ext.toUpperCase() || 'IMAGE',
       parserUsed,
       rawText,
-      correctedText,
+      correctedText: finalCorrectedText,
       correctionsApplied,
       confidence,
       pageCount: 1,
@@ -318,6 +294,10 @@ export async function parseAnyFinancialFile(
       previewOriginalUrl: pre.originalDataUrl,
       previewEnhancedUrl: pre.processedDataUrl,
       latencyMs: Math.max(1, Date.now() - start),
+      llmCorrectionApplied,
+      llmCorrectionModel,
+      llmStructuredSummary,
+      piiMaskedBeforeLlm,
     };
   }
 

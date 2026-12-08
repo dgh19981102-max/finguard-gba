@@ -1,5 +1,11 @@
 import type { Locale } from './types.ts';
 
+export function pickLocale(locale: Locale, zhHk: string, zhCn: string, en: string): string {
+  if (locale === 'zh-CN') return zhCn;
+  if (locale === 'en') return en;
+  return zhHk;
+}
+
 export const LOCALE_LABELS: Record<Locale, string> = {
   'zh-HK': '繁體中文',
   'zh-CN': '简体中文',
@@ -16,9 +22,13 @@ const DICT = {
     navPolicy: '監管通函編譯與漂移回測',
     navGuardrail: '實時 GenAI 雙向護欄',
     navLedger: 'SHA-256 防篡改四眼賬本',
+    navBenchmark: '50 案實測評測基準',
     navIntegrate: 'SCNet.AI MaaS 與企業集成',
     modeBadgeSandbox: '零密鑰完整沙盒模式（即時響應）',
     modeBadgeLive: 'SCNet.AI MaaS 實時直連已啟用',
+    modeBadgeGateway: 'CF Worker 免密安全網關已就緒',
+    quickJumpBtn: '快捷跳轉 (Ctrl+K)',
+    resetDemoBtn: '重置演示狀態',
     profileLabel: '監管嚴苛度配置',
     kpiTotal: '納管金融變更總數',
     kpiBlocked: '門禁高危攔截數',
@@ -32,7 +42,7 @@ const DICT = {
     chartVerdictTitle: '投資組合裁決分佈',
     caseQueueTitle: '香港與大灣區金融變更監管門禁隊列',
     openCockpitBtn: '進入審計台 →',
-    runDeepAuditBtn: '運行 4-Agent 深度神經符號審計',
+    runDeepAuditBtn: '運行 5-Agent 深度神經符號審計',
     auditingBtn: '多智能體協同推演中...',
     tabControls: '8 域控制明細',
     tabWhatIf: 'What-If 修復模擬器',
@@ -71,9 +81,13 @@ const DICT = {
     navPolicy: '监管通函编译与漂移回测',
     navGuardrail: '实时 GenAI 双向护栏',
     navLedger: 'SHA-256 防篡改四眼账本',
+    navBenchmark: '50 案实测评测基准',
     navIntegrate: 'SCNet.AI MaaS 与企业集成',
     modeBadgeSandbox: '零密钥完整沙盒模式（即时响应）',
     modeBadgeLive: 'SCNet.AI MaaS 实时直连已启用',
+    modeBadgeGateway: 'CF Worker 免密安全网关已就绪',
+    quickJumpBtn: '快捷跳转 (Ctrl+K)',
+    resetDemoBtn: '重置演示状态',
     profileLabel: '监管严苛度配置',
     kpiTotal: '纳管金融变更总数',
     kpiBlocked: '门禁高危拦截数',
@@ -87,7 +101,7 @@ const DICT = {
     chartVerdictTitle: '组合裁决状态分布',
     caseQueueTitle: '香港与大湾区金融变更监管门禁队列',
     openCockpitBtn: '进入审计台 →',
-    runDeepAuditBtn: '运行 4-Agent 深度神经符号审计',
+    runDeepAuditBtn: '运行 5-Agent 深度神经符号审计',
     auditingBtn: '多智能体协同推演中...',
     tabControls: '8 域控制明细',
     tabWhatIf: 'What-If 修复模拟器',
@@ -126,9 +140,13 @@ const DICT = {
     navPolicy: 'Policy-to-Code & Drift',
     navGuardrail: 'Live GenAI Guardrail',
     navLedger: 'SHA-256 Four-Eyes Ledger',
+    navBenchmark: '50-Case Live Benchmark',
     navIntegrate: 'SCNet.AI MaaS & Enterprise API',
     modeBadgeSandbox: 'Zero-Key Sandbox Mode (Instant)',
     modeBadgeLive: 'SCNet.AI Live MaaS Connected',
+    modeBadgeGateway: 'CF Worker Anti-Abuse Gateway Active',
+    quickJumpBtn: 'Quick Jump (Ctrl+K)',
+    resetDemoBtn: 'Reset Demo',
     profileLabel: 'Policy Strictness',
     kpiTotal: 'Governed Changes',
     kpiBlocked: 'Blocked / Quarantined',
@@ -142,7 +160,7 @@ const DICT = {
     chartVerdictTitle: 'Portfolio Gate Verdicts',
     caseQueueTitle: 'HK & GBA Financial Change Release Queue',
     openCockpitBtn: 'Inspect Cockpit →',
-    runDeepAuditBtn: 'Run 4-Agent Neuro-Symbolic Audit',
+    runDeepAuditBtn: 'Run 5-Agent Neuro-Symbolic Audit',
     auditingBtn: 'Orchestrating Multi-Agent Audit...',
     tabControls: '8-Domain Controls',
     tabWhatIf: 'What-If Simulator',

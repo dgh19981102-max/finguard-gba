@@ -1,0 +1,8 @@
+name = "finguard-gba-scnet-gateway"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "DEMO_QUOTA"
+id = "a04cd08c2a3341e7b0dd368bf838e6c4"

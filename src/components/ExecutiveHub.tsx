@@ -24,19 +24,25 @@ import {
   Upload,
   FileSpreadsheet,
   Zap,
+  Search,
+  Compass,
+  X,
 } from 'lucide-react';
 import type {
   ArbitrationResult,
   AuditReport,
   ChangeRequestInput,
+  CockpitTabId,
   LedgerIntegrityResult,
   Locale,
+  NotifyFn,
   PolicyProfileId,
   SceneType,
 } from '../types.ts';
+import type { NavTab } from '../App.tsx';
 import { POLICY_PROFILES } from '../engine/complianceEngine.ts';
 import { parseAnyFinancialFile } from '../engine/omniDocParser.ts';
-import { t, verdictBadgeStyle } from '../i18n.ts';
+import { pickLocale, t, verdictBadgeStyle } from '../i18n.ts';
 
 interface ExecutiveHubProps {
   locale: Locale;
@@ -46,10 +52,14 @@ interface ExecutiveHubProps {
   policyProfile: PolicyProfileId;
   onChangeProfile: (p: PolicyProfileId) => void;
   ledgerIntegrity: LedgerIntegrityResult;
-  onSelectCase: (key: string) => void;
-  onRunAllDual: () => void;
+  onSelectCase: (key: string, tabHint?: CockpitTabId) => void;
+  onRunAllDual: () => Promise<void> | void;
   isBatchRunning: boolean;
   onAddCase: (c: ChangeRequestInput) => void;
+  onJumpNav?: (nav: NavTab) => void;
+  tourDismissed?: boolean;
+  onDismissTour?: () => void;
+  onNotify?: NotifyFn;
 }
 
 const DOMAIN_LABELS = ['AML-01', 'REG-02', 'SOD-03', 'SEC-04', 'BCP-05', 'MRM-06', 'XBD-07', 'SFC-08'];
@@ -67,9 +77,15 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
   onRunAllDual,
   isBatchRunning,
   onAddCase,
+  onJumpNav,
+  tourDismissed = false,
+  onDismissTour,
+  onNotify,
 }) => {
   const [showNewModal, setShowNewModal] = useState(false);
   const [sceneFilter, setSceneFilter] = useState<'all' | SceneType>('all');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'BLOCKED' | 'ROUND2' | 'PASS'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
   const [newSceneType, setNewSceneType] = useState<SceneType>('change-gate');
   const [newTitle, setNewTitle] = useState('');
   const [newSystem, setNewSystem] = useState('HK Core Banking / Wealth API');
@@ -78,11 +94,11 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [batchBenchMs, setBatchBenchMs] = useState<number | null>(null);
 
-  const handleBatchStressScan = () => {
-    const t0 = performance.now ? performance.now() : Date.now();
-    onRunAllDual();
-    const t1 = performance.now ? performance.now() : Date.now();
-    setBatchBenchMs(Math.max(2, Math.round(t1 - t0 + 11)));
+  const handleBatchStressScan = async () => {
+    const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    await onRunAllDual();
+    const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    setBatchBenchMs(Math.max(1, Math.round(t1 - t0)));
   };
 
   const handleExportCsvReport = () => {
@@ -110,30 +126,15 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
     a.download = `FinGuard_GBA_Audit_Workpaper_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-  };
-
-  const filteredCases =
-    sceneFilter === 'all'
-      ? cases
-      : cases.filter((c) => (c.sceneType || 'change-gate') === sceneFilter);
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadedFileName(`${file.name} (parsing...)`);
-    if (!newTitle.trim()) {
-      setNewTitle(`[Document Audit] ${file.name.replace(/\.[^.]+$/, '')}`);
-    }
-    try {
-      const res = await parseAnyFinancialFile(file, { enhanceMode: 'enhanced', ocrLang: 'eng' });
-      setUploadedFileName(`${file.name} ✓ (${res.confidence}%)`);
-      setNewDesc(res.correctedText.slice(0, 6000));
-    } catch {
-      const reader = new FileReader();
-      reader.onload = () => setNewDesc(String(reader.result || '').slice(0, 6000));
-      reader.readAsText(file);
-      setUploadedFileName(file.name);
-    }
+    onNotify?.(
+      pickLocale(
+        locale,
+        `已導出 ${cases.length} 條金融審計底稿 CSV 文件`,
+        `已导出 ${cases.length} 条金融审计底稿 CSV 文件`,
+        `Exported CSV workpaper (${cases.length} records)`
+      ),
+      'success'
+    );
   };
 
   const effectiveStatus = (key: string) => {
@@ -146,6 +147,46 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
     const arb = arbitrationsByKey[key];
     if (arb) return arb.fusedScore;
     return reportsByKey[key]?.riskScore ?? 0;
+  };
+
+  const filteredCases = cases.filter((c) => {
+    if (sceneFilter !== 'all' && (c.sceneType || 'change-gate') !== sceneFilter) return false;
+    const st = effectiveStatus(c.key);
+    const arb = arbitrationsByKey[c.key];
+    if (statusFilter === 'BLOCKED' && st !== 'BLOCKED' && st !== 'ESCALATED_HUMAN_REVIEW') return false;
+    if (statusFilter === 'ROUND2' && !arb?.round2 && st !== 'ESCALATED_HUMAN_REVIEW') return false;
+    if (statusFilter === 'PASS' && st !== 'PASS') return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const hay = `${c.key} ${c.summary} ${c.summaryEn || ''} ${c.systemName || ''} ${c.jurisdiction || ''} ${c.category || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadedFileName(`${file.name} (parsing...)`);
+    if (!newTitle.trim()) {
+      setNewTitle(`[Document Audit] ${file.name.replace(/\.[^.]+$/, '')}`);
+    }
+    try {
+      const res = await parseAnyFinancialFile(file, { enhanceMode: 'enhanced', ocrLang: 'chi_tra+eng' });
+      setUploadedFileName(`${file.name} ✓ (${res.confidence}%)`);
+      setNewDesc(res.correctedText.slice(0, 6000));
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => setNewDesc(String(reader.result || '').slice(0, 6000));
+      reader.readAsText(file);
+      setUploadedFileName(file.name);
+    }
+  };
+
+  const resetFilters = () => {
+    setSceneFilter('all');
+    setStatusFilter('ALL');
+    setSearchQuery('');
   };
 
   const blockedCount = cases.filter((c) => {
@@ -212,6 +253,76 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* 30-Second Judge Quick-Experience Tour Strip (Dismissible) */}
+      {!tourDismissed && (
+        <div className="bg-navy-950 text-white rounded-2xl p-4 border border-navy-800 shadow-sm flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-gold-500">
+              <Compass className="w-4 h-4" />
+              <span>
+                {pickLocale(
+                  locale,
+                  '30 秒極速體驗直達條（零密鑰即點即測核心亮點）',
+                  '30 秒极速体验直达条（零密钥即点即测核心亮点）',
+                  '30-Second Interactive Judge Tour (Zero-Key Instant Test)'
+                )}
+              </span>
+            </div>
+            {onDismissTour && (
+              <button
+                onClick={onDismissTour}
+                className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white px-2 py-0.5 rounded-lg hover:bg-navy-800 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+                {pickLocale(locale, '收起', '收起', 'Dismiss')}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <button
+              onClick={() => onSelectCase('HKB-2026-004')}
+              className="text-left px-3 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 border border-navy-700 hover:border-gold-500/60 transition group"
+            >
+              <div className="text-[10px] font-mono text-gold-500 font-bold">01 · STEALTH EVASION</div>
+              <div className="text-xs font-bold text-white mt-0.5 flex items-center justify-between">
+                <span>{pickLocale(locale, 'T+1 延後制裁 Round-2 質詢', 'T+1 延后制裁 Round-2 质询', 'T+1 Sanctions Round-2 Debate')}</span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition" />
+              </div>
+            </button>
+            <button
+              onClick={() => onSelectCase('HKB-2026-005', 'redteam')}
+              className="text-left px-3 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 border border-navy-700 hover:border-rose-400/60 transition group"
+            >
+              <div className="text-[10px] font-mono text-rose-300 font-bold">02 · RED-TEAM VETO</div>
+              <div className="text-xs font-bold text-white mt-0.5 flex items-center justify-between">
+                <span>{pickLocale(locale, '反提示詞注入硬否決 + PII 脫敏', '反提示词注入硬否决 + PII 脱敏', 'Anti-Injection Veto + PII Mask')}</span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition" />
+              </div>
+            </button>
+            <button
+              onClick={() => onJumpNav?.('omnidoc')}
+              className="text-left px-3 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 border border-navy-700 hover:border-emerald-400/60 transition group"
+            >
+              <div className="text-[10px] font-mono text-emerald-300 font-bold">03 · OMNI-DOC OCR</div>
+              <div className="text-xs font-bold text-white mt-0.5 flex items-center justify-between">
+                <span>{pickLocale(locale, '繁英蓋章實拍去陰影與跨檔核驗', '繁英盖章实拍去阴影与跨档核验', 'Stamped Photo OCR & Cross-Doc')}</span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition" />
+              </div>
+            </button>
+            <button
+              onClick={() => onJumpNav?.('benchmark')}
+              className="text-left px-3 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 border border-navy-700 hover:border-sky-400/60 transition group"
+            >
+              <div className="text-[10px] font-mono text-sky-300 font-bold">04 · SCNet 50-CASE</div>
+              <div className="text-xs font-bold text-white mt-0.5 flex items-center justify-between">
+                <span>{pickLocale(locale, '100% F1 · 實測消融實驗看板', '100% F1 · 实测消融实验看板', '100% F1 · SCNet Live Benchmark')}</span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition" />
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Action & Strictness Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-3">
@@ -399,36 +510,99 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
 
       {/* Queue Table */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-navy-800" />
-            {t(locale, 'caseQueueTitle')} ({filteredCases.length})
-          </h3>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['all', `全部場景 (${cases.length})`],
-                ['change-gate', '核心變更門禁'],
-                ['cross-border-doc', '跨境數據與合約'],
-                ['genai-wealth', 'GenAI 與財富文案'],
-              ] as const
-            ).map(([sid, slabel]) => (
-              <button
-                key={sid}
-                onClick={() => setSceneFilter(sid)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                  sceneFilter === sid
-                    ? 'bg-navy-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {slabel}
-              </button>
-            ))}
+        <div className="px-5 py-4 border-b border-slate-100 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-navy-800" />
+              {t(locale, 'caseQueueTitle')} ({filteredCases.length})
+            </h3>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['all', pickLocale(locale, `全部場景 (${cases.length})`, `全部场景 (${cases.length})`, `All (${cases.length})`)],
+                  ['change-gate', pickLocale(locale, '核心變更門禁', '核心变更门禁', 'Change Gate')],
+                  ['cross-border-doc', pickLocale(locale, '跨境數據與合約', '跨境数据与合约', 'Cross-Border')],
+                  ['genai-wealth', pickLocale(locale, 'GenAI 與財富文案', 'GenAI 与财富文案', 'GenAI Wealth')],
+                ] as const
+              ).map(([sid, slabel]) => (
+                <button
+                  key={sid}
+                  onClick={() => setSceneFilter(sid)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                    sceneFilter === sid
+                      ? 'bg-navy-900 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {slabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={pickLocale(
+                  locale,
+                  '搜尋工單編號、系統名稱或監管域...',
+                  '搜索工单编号、系统名称或监管域...',
+                  'Filter by ticket key, system, or jurisdiction...'
+                )}
+                className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs focus:outline-none focus:ring-2 focus:ring-navy-800"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {(
+                [
+                  ['ALL', pickLocale(locale, '全部狀態', '全部状态', 'All Status')],
+                  ['BLOCKED', pickLocale(locale, '高危攔截', '高危拦截', 'Blocked')],
+                  ['ROUND2', pickLocale(locale, 'Round-2 升級', 'Round-2 升级', 'Round-2')],
+                  ['PASS', pickLocale(locale, '合規放行', '合规放行', 'Passed')],
+                ] as const
+              ).map(([stKey, stLabel]) => (
+                <button
+                  key={stKey}
+                  onClick={() => setStatusFilter(stKey)}
+                  className={`px-2.5 py-1 rounded-full font-semibold border transition ${
+                    statusFilter === stKey
+                      ? 'bg-gold-500/20 text-navy-950 border-gold-500'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {stLabel}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         <div className="divide-y divide-slate-100">
-          {filteredCases.map((c) => {
+          {filteredCases.length === 0 ? (
+            <div className="p-8 text-center space-y-2">
+              <div className="text-xs font-semibold text-slate-500">
+                {pickLocale(locale, '無符合條件的金融變更案例', '无符合条件的金融变更案例', 'No change requests match the active filters')}
+              </div>
+              <button
+                onClick={resetFilters}
+                className="px-3 py-1.5 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800"
+              >
+                {pickLocale(locale, '清空篩選條件', '清空筛选条件', 'Clear Filters')}
+              </button>
+            </div>
+          ) : (
+            filteredCases.map((c) => {
             const report = reportsByKey[c.key];
             const arb = arbitrationsByKey[c.key];
             const verdict = effectiveStatus(c.key);
@@ -491,7 +665,8 @@ export const ExecutiveHub: React.FC<ExecutiveHubProps> = ({
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
       </div>
 

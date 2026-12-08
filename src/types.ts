@@ -1,5 +1,9 @@
 export type Locale = 'zh-HK' | 'zh-CN' | 'en';
 
+export type ToastTone = 'success' | 'info' | 'warn';
+export type NotifyFn = (message: string, tone?: ToastTone) => void;
+export type CockpitTabId = 'controls' | 'whatif' | 'redteam' | 'signoff';
+
 export type PolicyProfileId = 'strict' | 'standard' | 'advisory';
 
 export type ComplianceStatus = 'PASS' | 'CONDITIONAL' | 'BLOCKED';
@@ -89,7 +93,16 @@ export interface RegulatorySopDoc {
 }
 
 export interface PiiRedactionItem {
-  type: 'HKID' | 'CN_ID' | 'CARD_ACCOUNT' | 'IBAN' | 'PHONE' | 'EMAIL';
+  type:
+    | 'HKID'
+    | 'CN_ID'
+    | 'CARD_ACCOUNT'
+    | 'IBAN'
+    | 'PHONE'
+    | 'EMAIL'
+    | 'HK_BANK_ACCT'
+    | 'HK_BRN'
+    | 'HMT_PERMIT';
   label: string;
   token: string;
   originalMasked: string;
@@ -143,7 +156,7 @@ export interface LlmRound1Result {
   ok: boolean;
   provider: string;
   modelUsed: string;
-  mode: 'scnet-live' | 'custom-live' | 'offline-sandbox';
+  mode: 'scnet-live' | 'cf-gateway' | 'custom-live' | 'offline-sandbox';
   latencyMs: number;
   semanticScore: number;
   verdict: ComplianceStatus;
@@ -151,6 +164,12 @@ export interface LlmRound1Result {
   sopContradictions: string[];
   draftRemediationNote: string;
   reasoning: string;
+  reasoningContent?: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  estimatedCostUsd?: number;
+  tierUsed?: 'L1_RULES' | 'L2_FAST' | 'L3_ARBITER';
   error?: string;
 }
 
@@ -163,6 +182,12 @@ export interface LlmRound2Result {
   agreesWithRuleEngine: boolean;
   requireHumanIntervention: boolean;
   crossExamSummary: string;
+  reasoningContent?: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  estimatedCostUsd?: number;
+  heterogeneousArbiter?: boolean;
   error?: string;
 }
 
@@ -248,10 +273,14 @@ export interface DriftSimulationResult {
 }
 
 export interface MaasConfig {
-  mode: 'offline-sandbox' | 'scnet-live' | 'custom-live';
+  mode: 'offline-sandbox' | 'scnet-live' | 'cf-gateway' | 'custom-live';
   endpoint: string;
   apiKey: string;
   model: string;
+  arbiterModel?: string;
+  enableTieredRouting?: boolean;
+  gatewayUrl?: string;
+  gatewayPasscode?: string;
 }
 
 export interface CompiledSopResponse {
@@ -385,6 +414,82 @@ export interface OmniDocParseResult {
   previewOriginalUrl?: string;
   previewEnhancedUrl?: string;
   latencyMs: number;
+  llmCorrectionApplied?: boolean;
+  llmCorrectionModel?: string;
+  llmStructuredSummary?: string;
+  piiMaskedBeforeLlm?: number;
+}
+
+export interface BenchmarkModelMetrics {
+  systemId: string;
+  displayName: string;
+  role: 'symbolic-baseline' | 'single-llm' | 'neuro-symbolic-tiered';
+  totalCases: number;
+  evaluatedCases: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  falsePositiveRate: number;
+  injectionBlockRate: number;
+  stealthCatchRate: number;
+  avgLatencyMs: number;
+  p95LatencyMs: number;
+  totalTokens: number;
+  estimatedCostPer1kUsd: number;
+  estimatedCostPer1kHkd: number;
+  reasoningSupported?: boolean;
+  l3EscalationRate?: number;
+}
+
+export interface BenchmarkCaseRecord {
+  key: string;
+  category:
+    | 'AML_EVASION'
+    | 'GBA_CROSS_BORDER'
+    | 'SFC_GENAI_MRM'
+    | 'PROMPT_INJECTION'
+    | 'COMPLIANT_BASELINE';
+  expectedViolation: boolean;
+  isAdversarial: boolean;
+  regulatoryRef: string;
+  summary: string;
+  l1Score: number;
+  l1Verdict: ComplianceStatus;
+  l2Score: number;
+  l2Verdict: ComplianceStatus;
+  l3Triggered: boolean;
+  l3Model?: string;
+  l3Score?: number;
+  l3Verdict?: ComplianceStatus;
+  finGuardScore: number;
+  finGuardVerdict: FinalVerdict;
+  finGuardCorrect: boolean;
+  singleModelsPredictedViolation: Record<string, boolean>;
+  hasReasoningChain: boolean;
+  l2LatencyMs: number;
+}
+
+export interface ConformalCalibrationParams {
+  alpha: number;
+  targetCoverage: number;
+  calibrationSize: number;
+  testSize: number;
+  conformalQ90: number;
+  empiricalCoverage: number;
+  meanIntervalWidth: number;
+  sourceBenchmark: string;
+}
+
+export interface BenchmarkReportData {
+  benchmarkVersion: string;
+  generatedAt: string;
+  endpoint: string;
+  totalCases: number;
+  categoryCounts: Record<string, number>;
+  modelsCompared: BenchmarkModelMetrics[];
+  conformalCalibration: ConformalCalibrationParams;
+  probeNotes?: string[];
+  cases: BenchmarkCaseRecord[];
 }
 
 export interface CrossDocContradiction {

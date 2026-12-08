@@ -1,14 +1,21 @@
 import React, { useState } from 'react';
 import { CheckCircle2, CloudLightning, Copy, Play, Server, Webhook } from 'lucide-react';
-import type { LedgerEntry, Locale, MaasConfig, McpInvocationResponse } from '../types.ts';
-import { DEFAULT_SCNET_ENDPOINT, SCNET_MODELS } from '../engine/maasClient.ts';
+import type { LedgerEntry, Locale, MaasConfig, McpInvocationResponse, NotifyFn } from '../types.ts';
+import {
+  DEFAULT_CF_GATEWAY_URL,
+  DEFAULT_SCNET_ENDPOINT,
+  resolveHeterogeneousArbiterModel,
+  SCNET_MODELS,
+} from '../engine/maasClient.ts';
 import { invokeMcpTool, MCP_TOOL_CATALOG } from '../engine/mcpDispatcher.ts';
+import { pickLocale } from '../i18n.ts';
 
 interface IntegrationsViewProps {
   locale: Locale;
   config: MaasConfig;
   ledgerEntries: LedgerEntry[];
   onChangeConfig: (cfg: MaasConfig) => void;
+  onNotify?: NotifyFn;
 }
 
 const SAMPLE_CURL = `curl -X POST https://api.finguard-gba.hk/v1/gate/evaluate \\
@@ -18,7 +25,8 @@ const SAMPLE_CURL = `curl -X POST https://api.finguard-gba.hk/v1/gate/evaluate \
     "changeId": "GBA-PAY-9042",
     "system": "Cross-Boundary Wire Router",
     "policyProfile": "strict",
-    "maasBackend": "scnet:DeepSeek-V3.2",
+    "l2Model": "scnet:GLM-5.2",
+    "l3Arbiter": "scnet:Claude-Opus-5.5",
     "payload": "Release HKD 500k wire with real-time OFAC screening and rollback runbook"
   }'`;
 
@@ -35,9 +43,11 @@ const SAMPLE_MCP = `{
 }`;
 
 export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
+  locale,
   config,
   ledgerEntries,
   onChangeConfig,
+  onNotify,
 }) => {
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'ok' | 'err'>('idle');
   const [testMsg, setTestMsg] = useState('');
@@ -79,39 +89,62 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       setTestMsg('Zero-Key Neuro-Symbolic Sandbox is active and verified (<150ms local deterministic + semantic execution).');
       return;
     }
-    if (!config.apiKey.trim()) {
+    const targetUrl =
+      config.mode === 'cf-gateway'
+        ? (config.gatewayUrl || DEFAULT_CF_GATEWAY_URL || '').trim() || config.endpoint
+        : config.endpoint;
+    if (config.mode === 'cf-gateway' && !targetUrl) {
       setTestStatus('err');
-      setTestMsg('Please paste your SCNet.AI API Key first (or switch to Zero-Key Sandbox mode).');
+      setTestMsg('Please provide your Cloudflare Worker Gateway URL (e.g. https://finguard-gba-scnet-gateway.<subd>.workers.dev).');
+      return;
+    }
+    if (config.mode === 'cf-gateway' && !config.gatewayPasscode?.trim()) {
+      setTestStatus('err');
+      setTestMsg('Please open the Cyberport judge URL (?judge=...) or enter the Judge Passcode in the field below.');
+      return;
+    }
+    if (config.mode !== 'cf-gateway' && !config.apiKey.trim()) {
+      setTestStatus('err');
+      setTestMsg('Please paste your SCNet.AI API Key first (or switch to Zero-Key Sandbox / CF Gateway mode).');
       return;
     }
     setTestStatus('testing');
     try {
-      const res = await fetch(config.endpoint, {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (config.mode === 'cf-gateway' && config.gatewayPasscode?.trim()) {
+        headers['X-Demo-Passcode'] = config.gatewayPasscode.trim();
+      } else if (config.mode !== 'cf-gateway' && config.apiKey.trim()) {
+        headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+      }
+      const res = await fetch(targetUrl, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey.trim()}`,
-        },
+        headers,
         body: JSON.stringify({
           model: config.model,
-          max_tokens: 32,
+          max_tokens: 128,
           messages: [{ role: 'user', content: 'Respond with OK' }],
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setTestStatus('ok');
-      setTestMsg(`Connected cleanly to ${config.endpoint} (${config.model}).`);
+      const okMsg = `Connected cleanly to ${targetUrl} (L2=${config.model}, L3=${resolveHeterogeneousArbiterModel(config.model, config.arbiterModel)}).`;
+      setTestMsg(okMsg);
+      onNotify?.(okMsg, 'success');
     } catch (err) {
       setTestStatus('err');
-      setTestMsg(
-        `Connection note: ${err instanceof Error ? err.message : String(err)} (Browser CORS or invalid key; Sandbox fallback remains operational).`
-      );
+      const errMsg = `Connection note: ${err instanceof Error ? err.message : String(err)} (Browser CORS or invalid key; Sandbox fallback remains operational).`;
+      setTestMsg(errMsg);
+      onNotify?.(errMsg, 'warn');
     }
   };
 
   const copyCurl = () => {
     navigator.clipboard?.writeText(SAMPLE_CURL);
     setCopiedCurl(true);
+    onNotify?.(
+      pickLocale(locale, '已複製 Release Gate API 調用範例', '已复制 Release Gate API 调用示例', 'Copied cURL snippet to clipboard'),
+      'info'
+    );
     setTimeout(() => setCopiedCurl(false), 1800);
   };
 
@@ -126,19 +159,20 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
               SCNet.AI 超算互聯網 MaaS 雙模引擎配置 (Hygon SCNet.AI Partner Integration)
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Supports Zero-Key Instant Sandbox (for frictionless judge testing) or live SCNet.AI MaaS API (DeepSeek V3.2 / Qwen3-Max / Kimi K2).
+              Supports Zero-Key Instant Sandbox, Cloudflare Worker Anti-Abuse Gateway, or live SCNet.AI 13-Model Tiered Routing (DeepSeek-V4.1-Flash / Qwen3.8 / Claude-Opus-5.5).
             </p>
           </div>
           <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
-            OpenAI-Compatible Endpoint
+            13 Verified SCNet Models · L1/L2/L3 Routing
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {(
             [
               ['offline-sandbox', 'Zero-Key Instant Sandbox', '預設零密鑰全功能沙盒，免配置秒級運行'],
-              ['scnet-live', 'SCNet.AI Live MaaS', '連接超算互聯網國際站實時推理 API'],
+              ['cf-gateway', 'CF Worker 防刷安全網關', '免填 Key 體驗真實算力（Origin+限流保護）'],
+              ['scnet-live', 'SCNet.AI Live MaaS', '連接超算互聯網國際站 13 模型實時 API'],
               ['custom-live', 'Bank Private On-Prem LLM', '對接銀行內網私有化 vLLM / DeepSeek 節點'],
             ] as const
           ).map(([modeId, title, desc]) => (
@@ -163,42 +197,100 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">MaaS Chat Completions URL</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              {config.mode === 'cf-gateway' ? 'CF Worker Gateway URL' : 'MaaS Chat Completions URL'}
+            </label>
             <input
-              value={config.endpoint}
-              onChange={(e) => onChangeConfig({ ...config, endpoint: e.target.value })}
+              value={config.mode === 'cf-gateway' ? config.gatewayUrl || '' : config.endpoint}
+              onChange={(e) =>
+                config.mode === 'cf-gateway'
+                  ? onChangeConfig({ ...config, gatewayUrl: e.target.value })
+                  : onChangeConfig({ ...config, endpoint: e.target.value })
+              }
+              placeholder={
+                config.mode === 'cf-gateway'
+                  ? DEFAULT_CF_GATEWAY_URL || 'https://finguard-gba-scnet-gateway.dgh19981102.workers.dev'
+                  : DEFAULT_SCNET_ENDPOINT
+              }
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Model Selection</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              L2 主力初審模型（13 實測可用模型）
+            </label>
             <select
               value={config.model}
-              onChange={(e) => onChangeConfig({ ...config, model: e.target.value })}
+              onChange={(e) => {
+                const nextL2 = e.target.value;
+                onChangeConfig({
+                  ...config,
+                  model: nextL2,
+                  arbiterModel: resolveHeterogeneousArbiterModel(nextL2, config.arbiterModel),
+                });
+              }}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
             >
               {SCNET_MODELS.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.label} · {m.tag}
+                  [{m.tier}] {m.id} · {m.tag}
                 </option>
               ))}
             </select>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">
-              API Key (Stored locally in browser session only)
+              L3 異構終裁裁判（防同族回音室）
+            </label>
+            <select
+              value={resolveHeterogeneousArbiterModel(config.model, config.arbiterModel)}
+              onChange={(e) => onChangeConfig({ ...config, arbiterModel: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+            >
+              {SCNET_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  [{m.family}] {m.id}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              {config.mode === 'cf-gateway'
+                ? 'Judge Passcode (X-Demo-Passcode · Session only)'
+                : 'API Key (Stored locally in browser session only)'}
             </label>
             <input
               type="password"
-              value={config.apiKey}
-              onChange={(e) => onChangeConfig({ ...config, apiKey: e.target.value })}
-              placeholder={config.mode === 'offline-sandbox' ? 'Optional in Sandbox Mode' : 'sk-...'}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+              value={config.mode === 'cf-gateway' ? config.gatewayPasscode || '' : config.apiKey}
+              onChange={(e) =>
+                config.mode === 'cf-gateway'
+                  ? onChangeConfig({ ...config, gatewayPasscode: e.target.value })
+                  : onChangeConfig({ ...config, apiKey: e.target.value })
+              }
+              placeholder={
+                config.mode === 'cf-gateway'
+                  ? 'Auto-filled via ?judge=... link or enter passcode'
+                  : config.mode === 'offline-sandbox'
+                  ? 'Optional in Sandbox Mode'
+                  : 'sk-...'
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono disabled:bg-slate-100"
             />
           </div>
         </div>
+
+        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={config.enableTieredRouting !== false}
+            onChange={(e) => onChangeConfig({ ...config, enableTieredRouting: e.target.checked })}
+            className="rounded"
+          />
+          啟用三級分級異構路由：L1 確定性規則 (&lt;2ms) → L2 平價主力（含思維鏈）→ 高分歧自動喚醒 L3 異構終裁 ({resolveHeterogeneousArbiterModel(config.model, config.arbiterModel)})
+        </label>
 
         <div className="flex flex-wrap items-center gap-3">
           <button

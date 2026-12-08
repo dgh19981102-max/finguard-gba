@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Gauge, Network, Play, ShieldAlert, Sparkles } from 'lucide-react';
-import type { A2AMessage, UncertaintyCalibration } from '../types.ts';
+import type { A2AMessage, Locale, UncertaintyCalibration } from '../types.ts';
+import { pickLocale } from '../i18n.ts';
 
 interface A2ADebateTopologyProps {
+  locale?: Locale;
   messages: A2AMessage[];
   calibration: UncertaintyCalibration;
   triggerSeq?: string;
@@ -17,6 +19,7 @@ const NODE_LAYOUT = [
 ] as const;
 
 export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({
+  locale = 'zh-HK',
   messages,
   calibration,
   triggerSeq,
@@ -57,10 +60,20 @@ export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({
           <Network className="w-5 h-5 text-navy-900" />
           <div>
             <h3 className="text-sm font-bold text-navy-900">
-              A2A 五智能體標準協議拓撲 &amp; 保形不確定性校準 (AI vs. AI Debate &amp; Conformal Calibration)
+              {pickLocale(
+                locale,
+                'A2A 五智能體標準協議拓撲 & 保形不確定性校準 (AI vs. AI Debate & Conformal Calibration)',
+                'A2A 五智能体标准协议拓扑 & 保形不确定性校准 (AI vs. AI Debate & Conformal Calibration)',
+                'A2A 5-Agent Debate Protocol Topology & Split Conformal Calibration'
+              )}
             </h3>
             <p className="text-[11px] text-slate-500">
-              對標香港金管局 Sandbox++：實時逐跳推演「紅隊反方質詢官（Devil&apos;s Advocate）」與分歧熵選擇性拒答機制
+              {pickLocale(
+                locale,
+                '對標香港金管局 Sandbox++：實時逐跳推演「紅隊反方質詢官（Devil\'s Advocate）」與分歧熵選擇性拒答機制',
+                '对标香港金管局 Sandbox++：实时逐跳推演「红队反方质询官（Devil\'s Advocate）」与分歧熵选择性拒答机制',
+                'HKMA Sandbox++ Aligned: Live hop-by-hop Devil\'s Advocate cross-exam & selective abstention'
+              )}
             </p>
           </div>
         </div>
@@ -71,14 +84,16 @@ export const A2ADebateTopology: React.FC<A2ADebateTopologyProps> = ({
             className="inline-flex items-center gap-1 text-xs font-bold text-white bg-navy-900 hover:bg-navy-800 px-3 py-1.5 rounded-xl transition"
           >
             <Play className="w-3.5 h-3.5 text-gold-500" />
-            重播 A2A 推演動畫
+            {pickLocale(locale, '重播 A2A 推演動畫', '重播 A2A 推演动画', 'Replay A2A Debate')}
           </button>
           <button
             onClick={() => setExpanded((v) => !v)}
             className="inline-flex items-center gap-1 text-xs font-bold text-navy-900 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition"
           >
             {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            {expanded ? '收起 A2A 辯論細節' : '展開 A2A 辯論細節'}
+            {expanded
+              ? pickLocale(locale, '收起 A2A 辯論細節', '收起 A2A 辩论细节', 'Hide A2A Details')
+              : pickLocale(locale, '展開 A2A 辯論細節', '展开 A2A 辩论细节', 'Show A2A Details')}
           </button>
         </div>
       </div>
