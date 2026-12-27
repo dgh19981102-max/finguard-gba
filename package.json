@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:sidecar": "node -e \"import('esbuild').then(e => e.build({ entryPoints: ['server/sidecar.ts'], bundle: true, platform: 'node', format: 'esm', outfile: 'server/dist/sidecar.mjs', target: 'node20' }))\"",
+    "start:sidecar": "node server/dist/sidecar.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",

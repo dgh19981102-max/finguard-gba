@@ -26,6 +26,7 @@ import type {
   CustomRule,
   LedgerEntry,
   LedgerIntegrityResult,
+  LiveAuditProgress,
   Locale,
   MaasConfig,
   NotifyFn,
@@ -161,6 +162,7 @@ export function App() {
   );
 
   const [arbitrationsByKey, setArbitrationsByKey] = useState<Record<string, ArbitrationResult>>({});
+  const [liveAuditProgress, setLiveAuditProgress] = useState<LiveAuditProgress | null>(null);
   const [isRunningAudit, setIsRunningAudit] = useState(false);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
 
@@ -320,18 +322,194 @@ export function App() {
   }, [ledgerEntries]);
 
   const executeDualAuditForCase = useCallback(
-    async (target: ChangeRequestInput): Promise<ArbitrationResult> => {
+    async (
+      target: ChangeRequestInput,
+      onProgress?: (progress: LiveAuditProgress) => void
+    ): Promise<ArbitrationResult> => {
+      const startedAt = Date.now();
+      const l2Label =
+        maasConfig.mode === 'offline-sandbox'
+          ? 'Sandbox-Semantic-v5'
+          : maasConfig.model || 'GLM-5.2';
+      const l3Label =
+        maasConfig.mode === 'offline-sandbox'
+          ? 'Sandbox-Arbiter-v5'
+          : maasConfig.arbiterModel || 'Qwen3.8-Flash';
+
+      const emit = (patch: Partial<LiveAuditProgress> & Pick<LiveAuditProgress, 'activeStage' | 'steps'>) => {
+        onProgress?.({
+          issueKey: target.key,
+          startedAt,
+          l2Model: l2Label,
+          l3Model: l3Label,
+          ...patch,
+        });
+      };
+
+      const piiGuard = sanitizePiiForEgress(`${target.summary}\n${target.description}`);
+      emit({
+        activeStage: 'symbolic',
+        steps: [
+          {
+            id: 'pii',
+            label: '01 PII 防火牆脫敏',
+            status: 'done',
+            detail: piiGuard.totalRedacted > 0 ? `攔截 ${piiGuard.totalRedacted} 處敏感字段` : '無裸露 PII',
+          },
+          { id: 'symbolic', label: '02 L1 規則引擎 (45%)', status: 'running', detail: '8 域法規掃描中...' },
+          { id: 'neural-l2', label: '03 L2 思考大模型 (55%)', status: 'pending', detail: l2Label },
+          { id: 'arbiter-l3', label: '04 L3 跨家族異構仲裁', status: 'pending', detail: '分歧時按需觸發' },
+          { id: 'fusion', label: '05 Conformal 門禁融合', status: 'pending' },
+        ],
+      });
+
       const ruleReport = auditFinancialChange(target, REGULATORY_SOPS, {
         policyProfile,
         customRules,
       });
-      const piiGuard = sanitizePiiForEgress(`${target.summary}\n${target.description}`);
+
+      emit({
+        activeStage: 'neural-l2',
+        preliminaryRuleScore: ruleReport.riskScore,
+        preliminaryRuleVerdict: ruleReport.complianceStatus,
+        steps: [
+          {
+            id: 'pii',
+            label: '01 PII 防火牆脫敏',
+            status: 'done',
+            detail: piiGuard.totalRedacted > 0 ? `攔截 ${piiGuard.totalRedacted} 處敏感字段` : '無裸露 PII',
+          },
+          {
+            id: 'symbolic',
+            label: '02 L1 規則引擎 (45%)',
+            status: 'done',
+            detail: `${ruleReport.riskScore}/100 · ${ruleReport.complianceStatus}`,
+          },
+          {
+            id: 'neural-l2',
+            label: '03 L2 思考大模型 (55%)',
+            status: 'running',
+            detail: `調用 ${l2Label} 推理中...`,
+          },
+          { id: 'arbiter-l3', label: '04 L3 跨家族異構仲裁', status: 'pending', detail: '等待 L2 分歧檢測' },
+          { id: 'fusion', label: '05 Conformal 門禁融合', status: 'pending' },
+        ],
+      });
+
       const { round1 } = await runSemanticAuditRound1(target, REGULATORY_SOPS, customRules, maasConfig);
       const conflict = detectConflict(ruleReport, round1);
-      const round2 = conflict.hasConflict
-        ? await runCrossExaminationRound2(target, ruleReport, round1, conflict, maasConfig)
-        : null;
-      return fuseDualEngineResults(ruleReport, round1, round2, piiGuard, { policyProfile });
+
+      let round2 = null;
+      if (conflict.hasConflict) {
+        emit({
+          activeStage: 'arbiter-l3',
+          preliminaryRuleScore: ruleReport.riskScore,
+          preliminaryRuleVerdict: ruleReport.complianceStatus,
+          steps: [
+            {
+              id: 'pii',
+              label: '01 PII 防火牆脫敏',
+              status: 'done',
+              detail: piiGuard.totalRedacted > 0 ? `攔截 ${piiGuard.totalRedacted} 處敏感字段` : '無裸露 PII',
+            },
+            {
+              id: 'symbolic',
+              label: '02 L1 規則引擎 (45%)',
+              status: 'done',
+              detail: `${ruleReport.riskScore}/100 · ${ruleReport.complianceStatus}`,
+            },
+            {
+              id: 'neural-l2',
+              label: '03 L2 思考大模型 (55%)',
+              status: 'done',
+              detail: `${round1.semanticScore}/100 (${round1.latencyMs}ms)`,
+            },
+            {
+              id: 'arbiter-l3',
+              label: '04 L3 跨家族異構仲裁',
+              status: 'running',
+              detail: `分歧 ${conflict.scoreGap} 分 → ${l3Label} 終裁中...`,
+            },
+            { id: 'fusion', label: '05 Conformal 門禁融合', status: 'pending' },
+          ],
+        });
+        round2 = await runCrossExaminationRound2(target, ruleReport, round1, conflict, maasConfig);
+      }
+
+      emit({
+        activeStage: 'fusion',
+        preliminaryRuleScore: ruleReport.riskScore,
+        preliminaryRuleVerdict: ruleReport.complianceStatus,
+        steps: [
+          {
+            id: 'pii',
+            label: '01 PII 防火牆脫敏',
+            status: 'done',
+            detail: piiGuard.totalRedacted > 0 ? `攔截 ${piiGuard.totalRedacted} 處敏感字段` : '無裸露 PII',
+          },
+          {
+            id: 'symbolic',
+            label: '02 L1 規則引擎 (45%)',
+            status: 'done',
+            detail: `${ruleReport.riskScore}/100 · ${ruleReport.complianceStatus}`,
+          },
+          {
+            id: 'neural-l2',
+            label: '03 L2 思考大模型 (55%)',
+            status: 'done',
+            detail: `${round1.semanticScore}/100 (${round1.latencyMs}ms)`,
+          },
+          {
+            id: 'arbiter-l3',
+            label: '04 L3 跨家族異構仲裁',
+            status: conflict.hasConflict ? 'done' : 'skipped',
+            detail: round2
+              ? `${round2.modelUsed} (${round2.latencyMs}ms)`
+              : '雙引擎共識，跳過 L3 省算力',
+          },
+          { id: 'fusion', label: '05 Conformal 門禁融合', status: 'running', detail: '生成終裁與審計證據...' },
+        ],
+      });
+
+      const fused = fuseDualEngineResults(ruleReport, round1, round2, piiGuard, { policyProfile });
+      emit({
+        activeStage: 'done',
+        preliminaryRuleScore: ruleReport.riskScore,
+        preliminaryRuleVerdict: ruleReport.complianceStatus,
+        steps: [
+          {
+            id: 'pii',
+            label: '01 PII 防火牆脫敏',
+            status: 'done',
+            detail: piiGuard.totalRedacted > 0 ? `攔截 ${piiGuard.totalRedacted} 處敏感字段` : '無裸露 PII',
+          },
+          {
+            id: 'symbolic',
+            label: '02 L1 規則引擎 (45%)',
+            status: 'done',
+            detail: `${ruleReport.riskScore}/100 · ${ruleReport.complianceStatus}`,
+          },
+          {
+            id: 'neural-l2',
+            label: '03 L2 思考大模型 (55%)',
+            status: 'done',
+            detail: `${round1.semanticScore}/100 (${round1.latencyMs}ms)`,
+          },
+          {
+            id: 'arbiter-l3',
+            label: '04 L3 跨家族異構仲裁',
+            status: conflict.hasConflict ? 'done' : 'skipped',
+            detail: round2 ? `${round2.modelUsed} (${round2.latencyMs}ms)` : '無分歧跳過 L3',
+          },
+          {
+            id: 'fusion',
+            label: '05 Conformal 門禁融合',
+            status: 'done',
+            detail: `${fused.finalVerdict} (${fused.fusedScore}/100)`,
+          },
+        ],
+      });
+      return fused;
     },
     [policyProfile, customRules, maasConfig]
   );
@@ -376,7 +554,7 @@ export function App() {
   const handleRunSingleDualAudit = async (target: ChangeRequestInput) => {
     setIsRunningAudit(true);
     try {
-      const result = await executeDualAuditForCase(target);
+      const result = await executeDualAuditForCase(target, setLiveAuditProgress);
       setArbitrationsByKey((prev) => ({ ...prev, [target.key]: result }));
       notify(
         pickLocale(
@@ -389,6 +567,7 @@ export function App() {
       );
     } finally {
       setIsRunningAudit(false);
+      setLiveAuditProgress(null);
     }
   };
 
@@ -516,7 +695,7 @@ export function App() {
     setCases((prev) => prev.map((c) => (c.key === issueKey ? updatedCase : c)));
     setIsRunningAudit(true);
     try {
-      const result = await executeDualAuditForCase(updatedCase);
+      const result = await executeDualAuditForCase(updatedCase, setLiveAuditProgress);
       setArbitrationsByKey((prev) => ({ ...prev, [issueKey]: result }));
       notify(
         pickLocale(
@@ -529,6 +708,7 @@ export function App() {
       );
     } finally {
       setIsRunningAudit(false);
+      setLiveAuditProgress(null);
     }
   };
 
@@ -835,6 +1015,7 @@ export function App() {
                   policyProfile={policyProfile}
                   ledgerEntries={ledgerEntries}
                   isRunningAudit={isRunningAudit}
+                  liveAuditProgress={liveAuditProgress}
                   initialTabHint={cockpitTabHint}
                   onRunDualAudit={handleRunSingleDualAudit}
                   onApplyRemediation={handleApplyRemediation}

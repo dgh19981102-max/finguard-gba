@@ -8,6 +8,7 @@ import {
   Eye,
   FileCheck2,
   FileWarning,
+  Loader2,
   Lock,
   Play,
   Printer,
@@ -24,6 +25,7 @@ import type {
   CockpitTabId,
   CustomRule,
   LedgerEntry,
+  LiveAuditProgress,
   Locale,
   NotifyFn,
   PolicyProfileId,
@@ -53,6 +55,7 @@ interface DualEngineCockpitProps {
   policyProfile: PolicyProfileId;
   ledgerEntries: LedgerEntry[];
   isRunningAudit: boolean;
+  liveAuditProgress?: LiveAuditProgress | null;
   initialTabHint?: { tab: CockpitTabId; seq: number };
   onRunDualAudit: (c: ChangeRequestInput) => Promise<void>;
   onApplyRemediation: (issueKey: string, appendedPatch: string) => Promise<void>;
@@ -79,6 +82,7 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
   policyProfile,
   ledgerEntries,
   isRunningAudit,
+  liveAuditProgress,
   initialTabHint,
   onRunDualAudit,
   onApplyRemediation,
@@ -102,6 +106,23 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
   const [showCertModal, setShowCertModal] = useState(false);
   const [showL2Reasoning, setShowL2Reasoning] = useState(true);
   const [showL3Reasoning, setShowL3Reasoning] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+
+  const activeLiveProgress =
+    isRunningAudit && liveAuditProgress && liveAuditProgress.issueKey === currentCase.key
+      ? liveAuditProgress
+      : null;
+
+  useEffect(() => {
+    if (!activeLiveProgress) {
+      setElapsedMs(0);
+      return;
+    }
+    const tick = () => setElapsedMs(Math.max(0, Date.now() - activeLiveProgress.startedAt));
+    tick();
+    const timer = window.setInterval(tick, 120);
+    return () => window.clearInterval(timer);
+  }, [activeLiveProgress]);
 
   const activeText = locale === 'en' ? currentCase.descriptionEn || currentCase.description : currentCase.description;
   const highlightSpans = extractHighlightSpans(activeText);
@@ -258,23 +279,91 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
         </button>
       </div>
 
-      {/* 5-Stage Progress Stepper */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-          {stages.map((st) => (
-            <div
-              key={st.label}
-              className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold ${
-                st.done
-                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800'
-                  : 'bg-slate-50 border-slate-200 text-slate-500'
-              }`}
-            >
-              <CheckCircle2 className={`w-4 h-4 shrink-0 ${st.done ? 'text-emerald-600' : 'text-slate-300'}`} />
-              <span className="truncate">{st.label}</span>
+      {/* 5-Stage Progress Stepper (Live Animated Streaming Progress when auditing) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+        {activeLiveProgress ? (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+              {activeLiveProgress.steps.map((st) => (
+                <div
+                  key={st.id}
+                  className={`flex flex-col gap-0.5 px-3 py-2 rounded-xl border text-xs transition ${
+                    st.status === 'running'
+                      ? 'bg-blue-50 border-blue-400 text-blue-950 shadow-sm ring-2 ring-blue-200/70'
+                      : st.status === 'done'
+                      ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                      : st.status === 'skipped'
+                      ? 'bg-slate-50 border-dashed border-slate-300 text-slate-500'
+                      : 'bg-slate-50 border-slate-200 text-slate-400'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold">
+                    {st.status === 'running' ? (
+                      <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-blue-600" />
+                    ) : (
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          st.status === 'done' ? 'text-emerald-600' : 'text-slate-300'
+                        }`}
+                      />
+                    )}
+                    <span className="truncate">{st.label}</span>
+                  </div>
+                  {st.detail && <div className="text-[10px] font-mono truncate opacity-80">{st.detail}</div>}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+            <div className="rounded-xl bg-navy-950 text-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Loader2 className="w-4 h-4 text-gold-500 animate-spin shrink-0" />
+                <div className="truncate">
+                  <span className="font-bold text-gold-500 mr-2">LIVE MULTI-AGENT TELEMETRY</span>
+                  <span className="text-slate-200">
+                    {activeLiveProgress.activeStage === 'neural-l2'
+                      ? pickLocale(
+                          locale,
+                          `L1 規則已秒級初裁（${activeLiveProgress.preliminaryRuleScore ?? ruleReport.riskScore}/100），正流式調用 ${activeLiveProgress.l2Model} 進行思考鏈語義審查...`,
+                          `L1 规则已秒级初裁（${activeLiveProgress.preliminaryRuleScore ?? ruleReport.riskScore}/100），正流式调用 ${activeLiveProgress.l2Model} 进行思考链语义审查...`,
+                          `L1 symbolic verdict ready (${activeLiveProgress.preliminaryRuleScore ?? ruleReport.riskScore}/100); streaming L2 ${activeLiveProgress.l2Model} reasoning...`
+                        )
+                      : activeLiveProgress.activeStage === 'arbiter-l3'
+                      ? pickLocale(
+                          locale,
+                          `檢出 L1/L2 顯著分歧，正自動升級至跨家族異構終裁模型 ${activeLiveProgress.l3Model} 進行反證交叉質詢...`,
+                          `检出 L1/L2 显著分歧，正自动升级至跨家族异构终裁模型 ${activeLiveProgress.l3Model} 进行反证交叉质询...`,
+                          `L1/L2 divergence detected; escalating to cross-family L3 arbiter ${activeLiveProgress.l3Model}...`
+                        )
+                      : pickLocale(
+                          locale,
+                          '正在執行 5-Agent 合規審查與 Conformal 門禁融合...',
+                          '正在执行 5-Agent 合规审查与 Conformal 门禁融合...',
+                          'Running 5-Agent compliance audit & Conformal gate fusion...'
+                        )}
+                  </span>
+                </div>
+              </div>
+              <span className="font-mono text-emerald-300 font-bold shrink-0">
+                {(elapsedMs / 1000).toFixed(1)}s
+              </span>
+            </div>
+          </>
+        ) : (
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+            {stages.map((st) => (
+              <div
+                key={st.label}
+                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold ${
+                  st.done
+                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800'
+                    : 'bg-slate-50 border-slate-200 text-slate-500'
+                }`}
+              >
+                <CheckCircle2 className={`w-4 h-4 shrink-0 ${st.done ? 'text-emerald-600' : 'text-slate-300'}`} />
+                <span className="truncate">{st.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* PII Firewall Banner */}
@@ -419,7 +508,27 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
               <Bot className="w-4 h-4 text-purple-600" />
               {t(locale, 'neuralTitle')}
             </div>
-            {arbitration?.round1 ? (
+            {activeLiveProgress ? (
+            <div className="rounded-xl bg-blue-50/80 border border-blue-200 p-4 space-y-2 text-xs text-blue-950">
+              <div className="flex items-center justify-between font-bold">
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  {activeLiveProgress.activeStage === 'arbiter-l3'
+                    ? `L3 異構仲裁中：${activeLiveProgress.l3Model}`
+                    : `L2 深度思考審查中：${activeLiveProgress.l2Model}`}
+                </span>
+                <span className="font-mono text-blue-700">{(elapsedMs / 1000).toFixed(1)}s</span>
+              </div>
+              <p className="text-blue-800 leading-relaxed">
+                {pickLocale(
+                  locale,
+                  '已完成零洩露 PII 脫敏，正在等待模型輸出結構化風險評分與完整推理思維鏈（reasoning_content），請勿刷新頁面。',
+                  '已完成零泄露 PII 脱敏，正在等待模型输出结构化风险评分与完整推理思维链（reasoning_content），请勿刷新页面。',
+                  'PII firewall completed; streaming structured risk verdict and reasoning chain from live MaaS gateway...'
+                )}
+              </p>
+            </div>
+          ) : arbitration?.round1 ? (
               <span
                 className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${verdictBadgeStyle(
                   arbitration.round1.verdict
@@ -434,7 +543,27 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
             )}
           </div>
 
-          {arbitration?.round1 ? (
+          {activeLiveProgress ? (
+            <div className="rounded-xl bg-blue-50/80 border border-blue-200 p-4 space-y-2 text-xs text-blue-950">
+              <div className="flex items-center justify-between font-bold">
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  {activeLiveProgress.activeStage === 'arbiter-l3'
+                    ? `L3 異構仲裁中：${activeLiveProgress.l3Model}`
+                    : `L2 深度思考審查中：${activeLiveProgress.l2Model}`}
+                </span>
+                <span className="font-mono text-blue-700">{(elapsedMs / 1000).toFixed(1)}s</span>
+              </div>
+              <p className="text-blue-800 leading-relaxed">
+                {pickLocale(
+                  locale,
+                  '已完成零洩露 PII 脫敏，正在等待模型輸出結構化風險評分與完整推理思維鏈（reasoning_content），請勿刷新頁面。',
+                  '已完成零泄露 PII 脱敏，正在等待模型输出结构化风险评分与完整推理思维链（reasoning_content），请勿刷新页面。',
+                  'PII firewall completed; streaming structured risk verdict and reasoning chain from live MaaS gateway...'
+                )}
+              </p>
+            </div>
+          ) : arbitration?.round1 ? (
             <div className="space-y-2 text-xs">
               <div className="text-slate-700 leading-relaxed">{arbitration.round1.reasoning}</div>
               {arbitration.round1.hiddenRisks.length > 0 && (

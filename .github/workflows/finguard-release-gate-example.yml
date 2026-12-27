@@ -1,0 +1,37 @@
+# Example: Non-invasive FinGuard GBA Release Gate for Banking CI/CD Pipelines
+# Copy this file to your banking repo's .github/workflows/ to gate PRs before deployment.
+name: FinGuard GBA Compliance Gate (Example)
+
+on:
+  workflow_dispatch:
+    inputs:
+      change_summary:
+        description: 'Financial change summary to audit'
+        required: true
+        default: 'FPS cross-border settlement routing update'
+      change_description:
+        description: 'Change payload / PR description'
+        required: true
+        default: 'Maintains real-time OFAC screening with four-eyes review, canary rollback, and KMS audit logs.'
+
+jobs:
+  finguard-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build:sidecar
+      - name: Run FinGuard Sidecar & Evaluate Release Gate
+        run: |
+          node server/dist/sidecar.mjs &
+          SIDECAR_PID=$!
+          sleep 2
+          RES=$(curl -sS -X POST http://127.0.0.1:8787/v1/gate/evaluate \
+            -H "Content-Type: application/json" \
+            -d "{\"changeId\":\"PR-${{ github.run_number }}\",\"summary\":\"${{ github.event.inputs.change_summary }}\",\"description\":\"${{ github.event.inputs.change_description }}\",\"policyProfile\":\"strict\"}")
+          echo "$RES"
+          kill $SIDECAR_PID || true
+          echo "$RES" | grep -q '"gateAction": "ALLOW_RELEASE"'

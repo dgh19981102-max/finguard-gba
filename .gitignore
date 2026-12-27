@@ -6,4 +6,6 @@ dist/
 .env.local
 .env.*.local
 scripts/.benchmark_cache.json
+scripts/.holdout_cache.json
 scripts/.tmp_bench/
+server/dist/

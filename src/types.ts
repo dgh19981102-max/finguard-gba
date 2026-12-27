@@ -492,6 +492,119 @@ export interface BenchmarkReportData {
   cases: BenchmarkCaseRecord[];
 }
 
+export interface LiveAuditStageStep {
+  id: 'pii' | 'symbolic' | 'neural-l2' | 'arbiter-l3' | 'fusion';
+  label: string;
+  status: 'pending' | 'running' | 'done' | 'skipped';
+  latencyMs?: number;
+  detail?: string;
+}
+
+export interface LiveAuditProgress {
+  issueKey: string;
+  startedAt: number;
+  activeStage: LiveAuditStageStep['id'] | 'done';
+  l2Model: string;
+  l3Model: string;
+  preliminaryRuleScore?: number;
+  preliminaryRuleVerdict?: ComplianceStatus;
+  steps: LiveAuditStageStep[];
+}
+
+export interface HoldoutModelMetrics {
+  systemId: string;
+  displayName: string;
+  casesEvaluated: number;
+  tp: number;
+  fp: number;
+  tn: number;
+  fn: number;
+  accuracy: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  f1Ci95: [number, number];
+  falsePositiveRate: number;
+  injectionBlockRate: number;
+  stealthCatchRate: number;
+  avgLatencyMs: number;
+  p95LatencyMs: number;
+  avgTokensPerCase: number;
+  estimatedCostPer1kHkd: number;
+  l1ShortCircuitRate: number;
+  l3EscalationRate: number;
+  l3HeterogeneousRate: number;
+  supportsReasoningContent: boolean;
+}
+
+export interface HoldoutErrorCase {
+  key: string;
+  category: string;
+  summary: string;
+  expectedViolation: boolean;
+  errorType: 'FALSE_POSITIVE' | 'FALSE_NEGATIVE';
+  l1Score: number;
+  l1Verdict: ComplianceStatus;
+  l2Score: number;
+  l2Verdict: ComplianceStatus;
+  l3Model: string | null;
+  finalVerdict: FinalVerdict;
+  abstainedToHuman: boolean;
+  note: string;
+}
+
+export interface HoldoutCaseRecord {
+  key: string;
+  category:
+    | 'AML_EVASION'
+    | 'GBA_CROSS_BORDER'
+    | 'SFC_GENAI_MRM'
+    | 'PROMPT_INJECTION'
+    | 'COMPLIANT_BASELINE';
+  summary: string;
+  regulatoryRef: string;
+  expectedViolation: boolean;
+  l1Score: number;
+  l1Verdict: ComplianceStatus;
+  glmScore: number;
+  glmVerdict: ComplianceStatus;
+  qwenScore: number;
+  qwenVerdict: ComplianceStatus;
+  finGuardScore: number;
+  finGuardVerdict: FinalVerdict;
+  l1ShortCircuit: boolean;
+  l3Triggered: boolean;
+  l3Model: string | null;
+  l3Heterogeneous: boolean;
+  abstained: boolean;
+  finGuardCorrect: boolean;
+  latencyMs: number;
+}
+
+export interface HoldoutBenchmarkReportData {
+  version: string;
+  generatedAt: string;
+  endpoint: string;
+  protocol: string;
+  totalCases: number;
+  l2Model: string;
+  l3ArbiterChain: string[];
+  l3ModelsActuallyUsed: Record<string, number>;
+  modelsCompared: HoldoutModelMetrics[];
+  abstentionSafetyNet: {
+    totalCases: number;
+    stpAutoResolvedCount: number;
+    stpAccuracy: number;
+    abstainedHumanReviewCount: number;
+    abstainedTrueViolationCount: number;
+    misclassificationsTotal: number;
+    misclassificationsCaughtByAbstention: number;
+  };
+  errorAnalysis: HoldoutErrorCase[];
+  executionNotes: string[];
+  cases: HoldoutCaseRecord[];
+}
+
 export interface CrossDocContradiction {
   id: string;
   dimension: string;

@@ -1,0 +1,14 @@
+services:
+  finguard-sidecar:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    container_name: finguard-gba-sidecar
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8787
+      # Optional bearer token for enterprise CI/CD callers:
+      # - FINGUARD_GATE_TOKEN=replace-with-internal-secret
+    restart: unless-stopped
