@@ -53,6 +53,7 @@ import {
 } from './engine/auditLedger.ts';
 import { LOCALE_LABELS, pickLocale, t } from './i18n.ts';
 import { ExecutiveHub } from './components/ExecutiveHub.tsx';
+import { BrandLogo } from './components/BrandLogo.tsx';
 
 const loadDualCockpit = () =>
   import('./components/DualEngineCockpit.tsx').then((m) => ({ default: m.DualEngineCockpit }));
@@ -827,56 +828,93 @@ export function App() {
     item.action();
   };
 
+  const navGroups: Array<{
+    title: string;
+    items: Array<{ id: NavTab; label: string; icon: React.ReactNode }>;
+  }> = [
+    {
+      title: pickLocale(locale, '日常合規工作台', '日常合规工作台', 'Compliance Workspace'),
+      items: navItems.slice(0, 3),
+    },
+    {
+      title: pickLocale(locale, '實時防護與規則', '实时防护与规则', 'Guardrails & Rules'),
+      items: navItems.slice(3, 5),
+    },
+    {
+      title: pickLocale(locale, '證據與實測背書', '证据与实测背书', 'Audit & Proof'),
+      items: navItems.slice(5, 8),
+    },
+  ];
+
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
-      {/* Left Institutional Navy Sidebar */}
-      <aside className="hidden lg:flex lg:w-72 lg:flex-col bg-navy-950 text-white border-r border-navy-800 shrink-0">
-        <div className="p-6 border-b border-navy-800">
+    <div className="min-h-screen flex fg-natural-canvas text-[#1D2926]">
+      {/* Left Natural Warm-Paper Sidebar */}
+      <aside className="hidden lg:flex lg:w-[264px] lg:flex-col bg-[#FBFBF8] text-[#1D2926] border-r border-[#E6E2D8] shrink-0">
+        <div className="px-5 pt-6 pb-5 border-b border-[#ECE8DE]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gold-500/20 border border-gold-500/50 flex items-center justify-center">
-              <ShieldCheck className="w-6 h-6 text-gold-500" />
-            </div>
-            <div>
-              <div className="text-base font-bold tracking-tight">港盾智審 FinGuard</div>
-              <div className="text-[11px] text-slate-400 font-mono">GBA RegTech Multi-Agent SaaS</div>
+            <BrandLogo size="md" className="shrink-0 shadow-soft rounded-2xl" />
+            <div className="min-w-0">
+              <div className="text-[15px] font-extrabold tracking-tight text-navy-950 truncate">
+                港盾智審 · FinGuard
+              </div>
+              <div className="text-[11px] text-[#5D6F6A] truncate mt-0.5">
+                {pickLocale(locale, '香港及大灣區金融合規助手', '香港及大湾区金融合规助手', 'HK & GBA Compliance Copilot')}
+              </div>
             </div>
           </div>
-          <div className="mt-4 inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-navy-900 border border-navy-700 text-[11px] text-emerald-300 font-mono">
-            <Activity className="w-3.5 h-3.5" />
-            HK Cyberport · OC-CS-1039
+          <div className="mt-4 inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#EEF5F2] border border-[#CFE4DC] text-[11px] text-navy-800 font-semibold">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+            <span>香港數碼港 · OC-CS-1039</span>
           </div>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1.5">
-          {navItems.map((item) => {
-            const active = activeNav === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => navigateTo(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
-                  active
-                    ? 'bg-gold-500 text-navy-950 shadow-sm'
-                    : 'text-slate-300 hover:bg-navy-900 hover:text-white'
-                }`}
-              >
-                {item.icon}
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+        <nav className="flex-1 px-3.5 py-4 space-y-5 overflow-y-auto">
+          {navGroups.map((grp) => (
+            <div key={grp.title} className="space-y-1">
+              <div className="px-3 text-[10.5px] font-bold tracking-wider text-[#7A8883] uppercase">
+                {grp.title}
+              </div>
+              {grp.items.map((item) => {
+                const active = activeNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => navigateTo(item.id)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[12.5px] font-semibold transition-all ${
+                      active
+                        ? 'bg-navy-900 text-white shadow-soft'
+                        : 'text-[#3D4E49] hover:bg-[#EFECE3] hover:text-navy-950'
+                    }`}
+                  >
+                    <span className={active ? 'text-gold-400' : 'text-[#62756F]'}>{item.icon}</span>
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="p-4 m-4 rounded-xl bg-navy-900 border border-navy-800 text-[11px] space-y-1.5 text-slate-300">
-          <div className="font-bold text-gold-500">5-Agent Neuro-Symbolic Architecture</div>
-          <div>• Agent 0: Zero-Egress PII Firewall</div>
-          <div>• Agent 1: L1 Symbolic Gate (45% · &lt;2ms)</div>
-          <div>• Agent 2: L2 SCNet Reasoning (55%)</div>
-          <div>• Agent 3: L3 Heterogeneous Arbiter</div>
-          <div>• Agent 4: Policy Compiler &amp; Merkle Gate</div>
+        <div className="p-3.5 m-3.5 rounded-2xl bg-[#F3F1EA] border border-[#E4DFD2] text-[11px] space-y-2 text-[#4D5D58]">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-navy-900">
+              {pickLocale(locale, '本地零出境守護中', '本地零出境守护中', 'Zero-Egress Guard Active')}
+            </span>
+            <span className="px-1.5 py-0.5 rounded-md bg-white text-[10px] font-semibold text-navy-800 border border-[#E0DBD0]">
+              8 域規則
+            </span>
+          </div>
+          <p className="leading-relaxed text-[11px] text-[#60706B]">
+            {pickLocale(
+              locale,
+              '敏感個資本地自動脫敏，合規簽核實時寫入防篡改賬本。',
+              '敏感个资本地自动脱敏，合规签核实时写入防篡改账本。',
+              'Sensitive PII is redacted locally before any cloud model call.'
+            )}
+          </p>
           <button
             onClick={handleResetDemoState}
-            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-navy-950 hover:bg-navy-800 border border-navy-700 text-slate-300 hover:text-white text-[11px] font-semibold transition"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#FAF9F5] border border-[#DDD7C9] text-[#3F4F4A] hover:text-navy-950 text-[11px] font-semibold transition"
           >
             <RotateCcw className="w-3 h-3" />
             {t(locale, 'resetDemoBtn')}
@@ -887,16 +925,21 @@ export function App() {
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base sm:text-lg font-bold text-navy-900">{t(locale, 'brandTitle')}</h1>
-            <p className="text-xs text-slate-500">{t(locale, 'brandSub')}</p>
+        <header className="sticky top-0 z-30 bg-[#FBFBF8]/92 backdrop-blur-md border-b border-[#E6E2D8] px-4 sm:px-7 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <BrandLogo size="sm" className="lg:hidden shrink-0 rounded-xl" />
+            <div>
+              <h1 className="text-[15px] sm:text-base font-extrabold text-navy-950 tracking-tight">
+                {t(locale, 'brandTitle')}
+              </h1>
+              <p className="text-[11.5px] text-[#61716C]">{t(locale, 'brandSub')}</p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setCmdOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#DFDBD0] bg-white hover:bg-[#F4F2EB] text-xs font-semibold text-[#3C4D48] transition shadow-sm"
               title="Ctrl+K / Cmd+K"
             >
               <Command className="w-3.5 h-3.5 text-navy-800" />
@@ -907,10 +950,10 @@ export function App() {
             <span
               className={`px-3 py-1 rounded-full text-xs font-semibold border ${
                 maasConfig.mode === 'offline-sandbox'
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  ? 'bg-[#EAF6F1] text-[#145A46] border-[#BBE2D3]'
                   : maasConfig.mode === 'cf-gateway'
-                  ? 'bg-purple-50 text-purple-700 border-purple-200'
-                  : 'bg-blue-50 text-blue-700 border-blue-200'
+                  ? 'bg-[#F3EFFC] text-[#5B3E9E] border-[#D7C9F5]'
+                  : 'bg-[#ECF4FA] text-[#1A5276] border-[#C5DDF0]'
               }`}
             >
               {maasConfig.mode === 'offline-sandbox'
@@ -920,16 +963,16 @@ export function App() {
                 : t(locale, 'modeBadgeLive')}
             </span>
 
-            <div className="inline-flex items-center gap-1 bg-slate-100 rounded-xl p-1">
-              <Globe className="w-3.5 h-3.5 text-slate-500 ml-1.5" />
+            <div className="inline-flex items-center gap-0.5 bg-[#EFECE3] rounded-xl p-1 border border-[#E2DDD0]">
+              <Globe className="w-3.5 h-3.5 text-[#61716C] ml-1.5 mr-0.5" />
               {(['zh-HK', 'zh-CN', 'en'] as Locale[]).map((loc) => (
                 <button
                   key={loc}
                   onClick={() => setLocale(loc)}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
                     locale === loc
-                      ? 'bg-white text-navy-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-navy-950 shadow-sm'
+                      : 'text-[#596964] hover:text-navy-950'
                   }`}
                 >
                   {LOCALE_LABELS[loc]}
@@ -940,13 +983,13 @@ export function App() {
         </header>
 
         {/* Mobile Nav Strip */}
-        <div className="lg:hidden flex overflow-x-auto gap-2 px-4 py-2.5 bg-white border-b border-slate-200">
+        <div className="lg:hidden flex overflow-x-auto gap-2 px-4 py-2.5 bg-[#FBFBF8] border-b border-[#E6E2D8]">
           {navItems.map((item) => (
             <button
               key={item.id}
               onClick={() => navigateTo(item.id)}
-              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
-                activeNav === item.id ? 'bg-navy-900 text-white' : 'bg-slate-100 text-slate-700'
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${
+                activeNav === item.id ? 'bg-navy-900 text-white' : 'bg-[#EFECE3] text-[#3D4E49]'
               }`}
             >
               {item.icon}

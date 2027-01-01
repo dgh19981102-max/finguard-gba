@@ -129,7 +129,7 @@ export const BenchmarkView: React.FC<BenchmarkViewProps> = ({ locale }) => {
   return (
     <div className="space-y-6">
       {/* Header Banner + Dual Dataset Toggle */}
-      <div className="bg-navy-950 text-white rounded-2xl p-5 border border-navy-800 shadow-sm space-y-4">
+      <div className="bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 text-white rounded-3xl p-5 border border-navy-800 shadow-soft space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-xs font-bold text-gold-500 uppercase tracking-wider">
@@ -304,16 +304,16 @@ export const BenchmarkView: React.FC<BenchmarkViewProps> = ({ locale }) => {
             <div className="h-72">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={holdoutChartData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#334155' }} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#475569' }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#ECE8DE" />
+                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#475853' }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#54645F' }} />
                   <Tooltip />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Bar dataKey="Precision" fill="#3B82F6" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="Recall" fill="#10B981" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="F1" fill="#0B1F3A" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="注入攔截%" fill="#EF4444" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="隱蔽規避%" fill="#C89B3C" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Precision" fill="#3B82A6" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="Recall" fill="#1F7A63" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="F1" fill="#143A32" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="注入攔截%" fill="#C94A3D" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="隱蔽規避%" fill="#C4963B" radius={[5, 5, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -597,16 +597,16 @@ export const BenchmarkView: React.FC<BenchmarkViewProps> = ({ locale }) => {
             <div className="h-72">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={devChartData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#334155' }} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#475569' }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#ECE8DE" />
+                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#475853' }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#54645F' }} />
                   <Tooltip />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Bar dataKey="Precision" fill="#3B82F6" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="Recall" fill="#10B981" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="F1" fill="#0B1F3A" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="注入攔截%" fill="#EF4444" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="隱蔽規避%" fill="#C89B3C" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Precision" fill="#3B82A6" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="Recall" fill="#1F7A63" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="F1" fill="#143A32" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="注入攔截%" fill="#C94A3D" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="隱蔽規避%" fill="#C4963B" radius={[5, 5, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

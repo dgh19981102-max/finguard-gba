@@ -4,11 +4,28 @@
 
 @layer base {
   body {
-    font-family: "Microsoft YaHei UI", "PingFang HK", "Noto Sans TC", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    background-color: #F7F6F1;
+    color: #1D2926;
+    font-family: "PingFang HK", "Noto Sans TC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    letter-spacing: 0.005em;
   }
   .font-mono {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* 自然宣紙微肌理與柔和漸變光暈 */
+.fg-natural-canvas {
+  background-color: #F7F6F1;
+  background-image:
+    radial-gradient(circle at 12% 8%, rgba(31, 110, 92, 0.055), transparent 36%),
+    radial-gradient(circle at 88% 12%, rgba(196, 150, 59, 0.065), transparent 34%);
+}
+
+.fg-card {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #E6E2D8;
+  box-shadow: 0 2px 10px rgba(20, 58, 50, 0.035);
 }
 
 @keyframes fgFadeSlide {
@@ -34,11 +51,11 @@
 }
 
 .fg-page-enter {
-  animation: fgFadeSlide 160ms ease-out both;
+  animation: fgFadeSlide 180ms ease-out both;
 }
 
 .fg-toast-enter {
-  animation: fgToastSlide 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: fgToastSlide 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -53,14 +70,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #F1EFE8;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #CFC9B9;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #B4AC97;
 }
 
 @media print {

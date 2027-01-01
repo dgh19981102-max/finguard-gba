@@ -40,7 +40,7 @@ import {
 import { computeUncertaintyCalibration, orchestrateA2ADebate } from '../engine/a2aProtocol.ts';
 import { simulatePromptInjectionVeto } from '../engine/arbitrationEngine.ts';
 import { sanitizePiiForEgress } from '../engine/piiFirewall.ts';
-import { pickLocale, t, verdictBadgeStyle } from '../i18n.ts';
+import { pickLocale, t, verdictBadgeStyle, verdictHumanLabel } from '../i18n.ts';
 import { A2ADebateTopology } from './A2ADebateTopology.tsx';
 
 interface DualEngineCockpitProps {
@@ -237,46 +237,83 @@ export const DualEngineCockpit: React.FC<DualEngineCockpitProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Selector + Primary Action Header */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            aria-label="Select Financial Change Request"
-            value={currentCase.key}
-            onChange={(e) => onSelectKey(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm font-bold text-navy-900 focus:outline-none focus:ring-2 focus:ring-navy-800"
-          >
-            {cases.map((c) => (
-              <option key={c.key} value={c.key}>
-                {c.key} — {locale === 'en' ? c.summaryEn || c.summary : c.summary}
-              </option>
-            ))}
-          </select>
-
-          <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
-              gateUnlocked
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : 'bg-rose-50 text-rose-700 border-rose-200'
-            }`}
-          >
-            {gateUnlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-            {gateUnlocked ? 'RELEASE GATE UNLOCKED' : 'RELEASE GATE LOCKED'}
-          </span>
-
-          <span className={`px-3 py-1 rounded-full text-xs font-bold border ${verdictBadgeStyle(finalVerdict)}`}>
-            {finalVerdict} ({displayScore}/100)
-          </span>
+      {/* Intuitive Visual Case Strip + Selector + Primary Action Header */}
+      <div className="bg-white/95 border border-[#E6E2D8] rounded-2xl p-4 shadow-soft space-y-3.5">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {cases.map((c) => {
+            const active = c.key === currentCase.key;
+            const st = arbitrationsByKey[c.key]?.finalVerdict || reportsByKey[c.key]?.complianceStatus || 'CONDITIONAL';
+            const dotColor =
+              st === 'PASS'
+                ? 'bg-[#1F7A63]'
+                : st === 'ESCALATED_HUMAN_REVIEW'
+                ? 'bg-[#6D54B5]'
+                : st === 'CONDITIONAL'
+                ? 'bg-[#D4942A]'
+                : 'bg-[#C94A3D]';
+            return (
+              <button
+                key={c.key}
+                type="button"
+                onClick={() => onSelectKey(c.key)}
+                className={`shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                  active
+                    ? 'bg-navy-900 text-white border-navy-900 shadow-sm'
+                    : 'bg-[#FAF9F5] text-[#354641] border-[#E5E0D5] hover:bg-[#F0EDE4]'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${active ? 'bg-gold-400' : dotColor}`} />
+                <span className="font-mono font-bold">{c.key}</span>
+                <span className="max-w-[140px] truncate opacity-85">
+                  {locale === 'en' ? c.summaryEn || c.summary : c.summary}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <button
-          onClick={() => onRunDualAudit(currentCase)}
-          disabled={isRunningAudit}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-sm font-semibold shadow-sm transition disabled:opacity-60"
-        >
-          <Play className="w-4 h-4 text-gold-500" />
-          {isRunningAudit ? t(locale, 'auditingBtn') : t(locale, 'runDeepAuditBtn')}
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[#F0ECE2]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              aria-label="Select Financial Change Request"
+              value={currentCase.key}
+              onChange={(e) => onSelectKey(e.target.value)}
+              className="rounded-xl border border-[#DDD7C8] bg-[#FAF9F5] px-3 py-1.5 text-xs font-bold text-navy-950 focus:outline-none focus:ring-2 focus:ring-navy-700/40 max-w-md"
+            >
+              {cases.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.key} — {locale === 'en' ? c.summaryEn || c.summary : c.summary}
+                </option>
+              ))}
+            </select>
+
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+                gateUnlocked
+                  ? 'bg-[#EAF6F1] text-[#145A46] border-[#BBE2D3]'
+                  : 'bg-[#FDF0EE] text-[#A8382B] border-[#F1C6C0]'
+              }`}
+            >
+              {gateUnlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+              {gateUnlocked
+                ? pickLocale(locale, '發版門禁已放行', '发版门禁已放行', 'Release Gate Unlocked')
+                : pickLocale(locale, '發版門禁已鎖定', '发版门禁已锁定', 'Release Gate Locked')}
+            </span>
+
+            <span className={`px-3 py-1 rounded-full text-xs font-bold border ${verdictBadgeStyle(finalVerdict)}`}>
+              {verdictHumanLabel(locale, finalVerdict)} · {displayScore}/100
+            </span>
+          </div>
+
+          <button
+            onClick={() => onRunDualAudit(currentCase)}
+            disabled={isRunningAudit}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-sm font-semibold shadow-soft transition disabled:opacity-60"
+          >
+            <Play className="w-4 h-4 text-gold-400" />
+            {isRunningAudit ? t(locale, 'auditingBtn') : t(locale, 'runDeepAuditBtn')}
+          </button>
+        </div>
       </div>
 
       {/* 5-Stage Progress Stepper (Live Animated Streaming Progress when auditing) */}

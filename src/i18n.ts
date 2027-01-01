@@ -196,18 +196,38 @@ export function t(locale: Locale, key: keyof (typeof DICT)['en']): string {
   return DICT[locale]?.[key] || DICT['zh-HK'][key];
 }
 
+export function verdictHumanLabel(locale: Locale, verdict: string): string {
+  switch (verdict) {
+    case 'PASS':
+      return pickLocale(locale, '合規放行', '合规放行', 'Compliant · PASS');
+    case 'APPROVED':
+      return pickLocale(locale, '已核准放行', '已核准放行', 'Approved');
+    case 'CONDITIONAL':
+      return pickLocale(locale, '需補材料覆核', '需补材料复核', 'Conditional');
+    case 'WARN':
+      return pickLocale(locale, '風險提示', '风险提示', 'Warning');
+    case 'ESCALATED_HUMAN_REVIEW':
+    case 'ESCALATED':
+      return pickLocale(locale, '升級人工四眼覆核', '升级人工四眼复核', 'Human Four-Eyes Review');
+    case 'REJECTED':
+      return pickLocale(locale, '已駁回鎖定', '已驳回锁定', 'Rejected');
+    default:
+      return pickLocale(locale, '高危攔截', '高危拦截', 'Blocked');
+  }
+}
+
 export function verdictBadgeStyle(verdict: string): string {
   switch (verdict) {
     case 'PASS':
     case 'APPROVED':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      return 'bg-[#EAF6F1] text-[#145A46] border-[#BBE2D3]';
     case 'CONDITIONAL':
     case 'WARN':
-      return 'bg-amber-50 text-amber-800 border-amber-200';
+      return 'bg-[#FDF6E7] text-[#8F6417] border-[#EED6A1]';
     case 'ESCALATED_HUMAN_REVIEW':
     case 'ESCALATED':
-      return 'bg-purple-50 text-purple-800 border-purple-300';
+      return 'bg-[#F3EFFC] text-[#5B3E9E] border-[#D7C9F5]';
     default:
-      return 'bg-rose-50 text-rose-700 border-rose-200';
+      return 'bg-[#FDF0EE] text-[#A8382B] border-[#F1C6C0]';
   }
 }
